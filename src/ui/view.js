@@ -73,7 +73,7 @@
     const art = document.createElement('img');
     art.className = 'cart';
     art.src = artOf(card.type, o.size === 'face' ? 'face' : 'icon');
-    art.alt = card.name || '';
+    art.alt = '';  // 卡名已在同一张牌中可读。
     art.draggable = false;
     // 显式 eager：夸克浏览器的「图片懒加载加速」会把动态插入的 <img> 替换成占位图，
     // 卡面/猫头像会裂图或空白（线上资源本身正常）。卡面是即时可见的小图，不需要懒加载。
@@ -113,6 +113,7 @@
 
   function renderOpponents(state, myId, targetableIds) {
     const wrap = el.opponents;
+    if (wrap.dataset) wrap.dataset.count = state.players.length - 1;
     wrap.innerHTML = '';
 
     state.players.forEach(p => {
@@ -128,7 +129,14 @@
       // 出局是「发生过的时刻」，不该是静止的属性：活→死的那一次渲染播倒下动画
       if (oppWasAlive.get(p.id) === true && !p.alive) d.classList.add('dying');
       oppWasAlive.set(p.id, p.alive);
-      if (targetableIds && targetableIds.indexOf(p.id) >= 0) d.classList.add('targetable');
+      if (targetableIds && targetableIds.indexOf(p.id) >= 0) {
+        d.classList.add('targetable');
+        d.tabIndex = 0;
+        if (d.setAttribute) {
+          d.setAttribute('role', 'button');
+          d.setAttribute('aria-label', '选择第 ' + (p.id + 1) + ' 位 ' + p.name + '，手牌 ' + p.handSize + ' 张');
+        }
+      }
 
       // 猫头像 + 金色描边圈
       const avatar = document.createElement('div');
@@ -136,7 +144,7 @@
       const cat = document.createElement('img');
       cat.className = 'cat';
       cat.src = catArt(p.id, p.alive);
-      cat.alt = p.name;
+      cat.alt = '';
       cat.draggable = false;
       avatar.appendChild(cat);
       if (!p.alive) {
@@ -152,7 +160,8 @@
 
       const nm = document.createElement('span');
       nm.className = 'nm';
-      nm.textContent = p.name;
+      nm.textContent = p.isAI ? p.name.replace(/^AI\s+/i, '') : p.name;
+      nm.title = p.name;
 
       const badge = document.createElement('span');
       badge.className = 'badge';
@@ -196,7 +205,7 @@
 
   function renderStage(state) {
     el.deckCount.textContent = state.deckSize;
-    el.seedLabel.textContent = state.turn;
+    el.seedLabel.textContent = state.turn + 1;
 
     // 本局炸弹总数（只更新数字，别覆盖掉图标 svg）
     if (el.bombCount) {
@@ -279,12 +288,17 @@
 
     el.drawFlash.classList.remove('show');
     void el.drawFlash.offsetWidth;          // 强制重排，重启动画
+    el.drawFlash.setAttribute('aria-hidden', 'false');
     el.drawFlash.classList.add('show');
 
     clearTimeout(el.drawFlash._timer);
-    el.drawFlash._timer = setTimeout(() => {
-      el.drawFlash.classList.remove('show');
-    }, holdMs || 1100);
+    el.drawFlash._timer = setTimeout(hideDrawnCard, holdMs || 1100);
+  }
+
+  function hideDrawnCard() {
+    clearTimeout(el.drawFlash._timer);
+    el.drawFlash.classList.remove('show');
+    el.drawFlash.setAttribute('aria-hidden', 'true');
   }
 
   /**
@@ -354,6 +368,11 @@
     if (!stack) return;
     const text = label || '点击抽牌';
     stack.classList.toggle('can-draw', !!on);
+    stack.tabIndex = on ? 0 : -1;
+    if (stack.setAttribute) {
+      stack.setAttribute('aria-disabled', String(!on));
+      stack.setAttribute('aria-label', '牌堆，共 ' + el.deckCount.textContent + ' 张' + (on ? '，' + text : ''));
+    }
     stack.title = on ? (text === '结束回合' ? '点击结束回合（本回合不抽牌）' : text) : '';
     const cue = document.querySelector('.draw-cue');
     if (cue) cue.textContent = text;
@@ -364,6 +383,7 @@
   /** 懒创建在牌堆里的预览节点（不改 index.html） */
   let placeMarker = null;
   let placeLabel = null;
+  let markerFraction = 0, markerResize = null;
 
   function ensurePlaceMarker() {
     const stack = el.pileStack;
@@ -373,10 +393,20 @@
       placeMarker.className = 'place-marker';
       stack.appendChild(placeMarker);
     }
-    if (!placeLabel || placeLabel.parentNode !== stack) {
+    // 预览层不属于抽牌按钮的名称。选择栏会把当前位置和确认操作一起读出。
+    const wrap = stack.parentNode || stack;
+    if (!placeLabel || placeLabel.parentNode !== wrap) {
       placeLabel = document.createElement('div');
       placeLabel.className = 'place-label';
-      stack.appendChild(placeLabel);
+      placeLabel.setAttribute('aria-hidden', 'true');
+      wrap.appendChild(placeLabel);
+      if (markerResize) markerResize.disconnect();
+      if (typeof ResizeObserver === 'function') {
+        markerResize = new ResizeObserver(([entry]) => {
+          placeLabel.style.top = (entry.contentRect.height * markerFraction).toFixed(1) + 'px';
+        });
+        markerResize.observe(stack);
+      }
     }
     return { marker: placeMarker, label: placeLabel };
   }
@@ -399,7 +429,8 @@
     if (!nodes) return;
     const top = Math.max(0, Math.min(1, ratio)) * 100;
     nodes.marker.style.top = top.toFixed(2) + '%';
-    nodes.label.style.top = top.toFixed(2) + '%';
+    markerFraction = top / 100;
+    nodes.label.style.top = (el.pileStack.offsetHeight * markerFraction).toFixed(1) + 'px';
     nodes.label.textContent = placeMarkerText(pos, deckSize);
     nodes.marker.classList.add('show');
     nodes.label.classList.add('show');
@@ -481,6 +512,8 @@
   /** 牌从手牌消失：先挂 .leaving 播 cardOut，动画结束（或超时）后再摘掉 */
   function startLeave(uid, d) {
     if (!d) return;
+    d.inert = true;
+    d.tabIndex = -1;
     finishLeave(uid);                 // 同一张牌重复触发时先收尾，别叠两份动画
     handEls.delete(uid);
     handIncoming.delete(uid);
@@ -635,6 +668,15 @@
       }
 
       const canPlay = playableUids.has(uid);
+      if (d.setAttribute) {
+        const def = CARDS[card.type];
+        d.setAttribute('role', 'button');
+        d.setAttribute('aria-label', def.name + '，第 ' + (i + 1) + ' 张。' + def.text);
+        d.setAttribute('aria-disabled', String(!canPlay));
+        d.setAttribute('aria-pressed', String(uid === selectedUid));
+        const preferred = selectedUid != null ? selectedUid : Number(wrap.dataset.focusUid);
+        d.tabIndex = (uid === preferred || (i === 0 && !me.hand.some(c => c.uid === preferred))) ? 0 : -1;
+      }
       d.classList.toggle('playable', canPlay);
       d.classList.toggle('locked', !canPlay);
       d.classList.toggle('selected', uid === selectedUid);
@@ -711,7 +753,10 @@
     if (!wrap || typeof wrap.clientWidth !== 'number') return;
 
     const n = handOrdered.length;
-    if (!n) return;
+    if (!n) {
+      wrap.classList.remove('dense', 'crowded');
+      return;
+    }
 
     const first = handOrdered[0];
     const cw = first.offsetWidth || cssPx('--card-w', 96);
@@ -741,6 +786,7 @@
 
     // 牌多到相邻牌压住大半时进入 dense（竖排卡名）；只在窄屏、且单张牌不算
     wrap.classList.toggle('dense', narrow && n > 1 && step < 0.5 * cw);
+    wrap.classList.toggle('crowded', n > 1 && step < 32);
 
     const xs = [];
     const rots = [];
@@ -817,7 +863,7 @@
   function canFly() {
     if (typeof Element === 'undefined' || !Element.prototype) return false;
     if (typeof Element.prototype.animate !== 'function') return false;
-    if (RM && RM.matches) return false;
+    if ((RM && RM.matches) || root.BombCats.App?.fastWatch) return false;
     if (typeof document === 'undefined' || !document.body) return false;
     return true;
   }
@@ -932,7 +978,7 @@
   /* ---------------- 提示条 ---------------- */
 
   function setPrompt(html, urgent) {
-    el.prompt.innerHTML = html;
+    if (el.prompt.innerHTML !== html) el.prompt.innerHTML = html;
     el.prompt.classList.toggle('urgent', !!urgent);
   }
 
@@ -979,10 +1025,16 @@
     f.classList.remove('show');
     void f.offsetWidth;          // 强制重排以重启动画
     f.classList.add('show');
+    clearTimeout(f._timer);
+    f._timer = setTimeout(() => {
+      f.classList.remove('show');
+      f.textContent = '';
+    }, o.info ? 2600 : 1300);
   }
 
   /** 屏幕震动 */
   function shake() {
+    if (RM && RM.matches) return;
     const app = document.querySelector('.app');
     if (!app) return;
     app.classList.remove('shake');
@@ -993,6 +1045,7 @@
 
   /** 全屏爆炸闪光 */
   function flash() {
+    if (RM && RM.matches) return;
     const f = el.flash;
     f.classList.remove('fire');
     void f.offsetWidth;
@@ -1016,6 +1069,7 @@
   }
 
   function boomAt(x, y, scale) {
+    if (RM && RM.matches) return;
     const s = scale || 1;
     const box = document.createElement('div');
     box.className = 'boom-sprite';
@@ -1039,6 +1093,7 @@
 
   /** 在某个元素位置炸出粒子 */
   function burst(x, y, count, colors) {
+    if (RM && RM.matches) return;
     const canvas = el.fx;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -1072,7 +1127,8 @@
         p.vy += 0.24;            // 重力
         p.vx *= 0.985;
         p.life -= p.decay;
-        ctx.globalAlpha = Math.max(0, p.life);
+        if (p.life <= 0) return;
+        ctx.globalAlpha = p.life;
         ctx.fillStyle = p.color;
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
@@ -1096,6 +1152,7 @@
 
   /** 攻击命中的冲击环：在受害者位置炸开一圈红环 + 一张手绘冲击波（攻击的视觉落点） */
   function impactAtPlayer(pid) {
+    if (RM && RM.matches) return;
     const node = document.querySelector('.opponent[data-pid="' + pid + '"]');
     const target = node || document.querySelector('#myPlate');
     if (!target) return;
@@ -1124,6 +1181,7 @@
 
   /** 拆除成功：受害者位置亮起一圈绿色安全光 */
   function defuseAtPlayer(pid) {
+    if (RM && RM.matches) return;
     const node = document.querySelector('.opponent[data-pid="' + pid + '"]');
     const target = node || document.querySelector('#myPlate');
     if (!target) return;
@@ -1138,6 +1196,7 @@
 
   /** 回合落座：给新回合的座位一个短促的聚光/弹入 */
   function turnSpotlight(pid) {
+    if (RM && RM.matches) return;
     const node = document.querySelector('.opponent[data-pid="' + pid + '"]') || document.querySelector('#myPlate');
     if (!node) return;
     node.classList.remove('turn-in');
@@ -1148,6 +1207,7 @@
 
   /** 给玩家卡片加一个短暂的动画 class */
   function pulsePlayer(pid, cls) {
+    if (RM && RM.matches) return;
     const node = document.querySelector('.opponent[data-pid="' + pid + '"]') || document.querySelector('#myPlate');
     if (!node) return;
     node.classList.remove(cls);
@@ -1161,6 +1221,7 @@
    * 用 animationend 收尾而不是写死时长，改 CSS 里的 --turn-pulse-dur 时 JS 不用跟着改。
    */
   function pulseOnce(node, cls, animName, fallbackMs) {
+    if (RM && RM.matches) return;
     if (!node) return;
     if (node._pulseEnd) node.removeEventListener('animationend', node._pulseEnd);
     clearTimeout(node._pulseTimer);
@@ -1186,7 +1247,11 @@
 
   /* ---------------- 预测未来浮层 ---------------- */
 
+  let dismissPeek = null;
+  function closePeek() { if (dismissPeek) dismissPeek(); }
+
   function showPeek(cards, onClose) {
+    closePeek();
     el.peekCards.innerHTML = '';
     // 三张牌依次翻入（80ms 错峰），比整排同时出现更有「一张一张翻给你看」的过程感
     cards.forEach((c, i) => {
@@ -1199,23 +1264,54 @@
         ], { duration: 300, delay: 120 + i * 90, easing: 'cubic-bezier(.2,.8,.3,1)', fill: 'backwards' });
       }
     });
-    el.peekPanel.classList.add('show');
-    const close = () => {
-      el.peekPanel.classList.remove('show');
-      el.peekPanel.removeEventListener('click', close);
+    const panel = el.peekPanel;
+    panel.querySelector('.title').textContent = '预测未来 · 牌堆顶 ' + cards.length + ' 张';
+    panel.setAttribute('aria-label', '预测未来。从牌堆顶依次是' +
+      cards.map(c => CARDS[c.type].name).join('、') + '。按回车或退出键收起。');
+    panel.inert = false;
+    panel.removeAttribute('aria-hidden');
+    panel.classList.add('show');
+    panel.tabIndex = 0;
+    const previous = document.activeElement;
+    panel.focus({ preventScroll: true });
+    const timer = setTimeout(closePeek, 6200);
+    dismissPeek = () => {
+      clearTimeout(timer);
+      dismissPeek = null;
+      panel.classList.remove('show');
+      panel.tabIndex = -1;
+      if (document.activeElement === panel && previous && previous.isConnected) previous.focus({ preventScroll: true });
+      panel.inert = true;
+      panel.setAttribute('aria-hidden', 'true');
+      panel.removeEventListener('click', closePeek);
       if (onClose) onClose();
     };
-    // 点击任意处关闭
-    setTimeout(() => el.peekPanel.addEventListener('click', close), 260);
-    setTimeout(() => {
-      if (el.peekPanel.classList.contains('show')) close();
-    }, 4200);
+    panel.addEventListener('click', closePeek);
   }
 
-  /* ---------------- 弹层 ---------------- */
+  function showModal(id) {
+    const modal = $(id);
+    if (!modal) return;
+    document.querySelectorAll('dialog[open]').forEach(d => d.close());
+    modal.inert = false;
+    modal.removeAttribute('aria-hidden');
+    modal.classList.add('show');
+    const button = id === 'modalResult' ? $('btnAgain') : modal;
+    button.focus({ preventScroll: true });
+    document.querySelectorAll('.app, #logPanel, #btnLogToggle').forEach(n => { n.inert = true; });
+  }
 
-  function showModal(id) { $(id).classList.add('show'); }
-  function hideModal(id) { $(id).classList.remove('show'); }
+  function hideModal(id) {
+    const modal = $(id);
+    if (!modal || !modal.classList.contains('show')) return;
+    modal.classList.remove('show');
+    modal.inert = true;
+    modal.setAttribute('aria-hidden', 'true');
+    if (!document.querySelector('.modal-mask.show')) {
+      document.querySelectorAll('.app, #btnLogToggle').forEach(n => { n.inert = false; });
+      el.logPanel.inert = el.logPanel.classList.contains('hidden');
+    }
+  }
 
   /* ---------------- 导出 ---------------- */
 
@@ -1225,14 +1321,14 @@
       renderOpponents, renderStage, renderHand, setPrompt, renderLog,
       floater, shake, flash, burst, burstAtPlayer, impactAtPlayer, defuseAtPlayer, pulsePlayer,
       turnSpotlight, showPeek,
-      showDrawnCard, showOpponentDraw, bumpDeck, shufflePile, boomAt, boomAtPlayer, catArt, ASSET,
+      showDrawnCard, hideDrawnCard, showOpponentDraw, bumpDeck, shufflePile, boomAt, boomAtPlayer, catArt, artOf, ASSET,
       setPileDrawable, pulseTurnCue, resetHand,
       showPlaceMarker, hidePlaceMarker, placeMarkerText,
       layoutFan, handCardAt, refreshHandLayout,
       handCardEl, clearIncoming, takeHandCard,
       canFly, ensureFlyLayer, flyCard,
       setDiscardTop, discardLand, prepareDrawnCard, drawFlashCardRect,
-      showModal, hideModal
+      showModal, hideModal, closePeek
     }
   });
 })(typeof window !== 'undefined' ? window : globalThis);

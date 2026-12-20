@@ -35,7 +35,7 @@
       glyph: '💣',
       need: 'none',
       key: true,
-      text: '抽到它就会爆炸。除非打出「拆除」，否则立刻出局。'
+      text: '抽到时自动使用一张拆除。没有拆除就出局。'
     },
     defuse: {
       id: 'defuse',
@@ -44,7 +44,7 @@
       glyph: '✂️',
       need: 'none',
       key: true,
-      text: '拆掉炸弹。然后把炸弹秘密放回牌堆的任意位置。'
+      text: '抽到炸弹时自动使用。选好位置放回，接着抽完剩余的牌。'
     },
     see: {
       id: 'see',
@@ -53,7 +53,7 @@
       glyph: '🔮',
       need: 'none',
       key: false,
-      text: '偷看牌堆顶部的 3 张牌，不改变顺序。'
+      text: '查看牌堆顶部最多 3 张牌，顺序不变。'
     },
     attack: {
       id: 'attack',
@@ -62,7 +62,7 @@
       glyph: '⚔️',
       need: 'none',
       key: false,
-      text: '不抽牌直接结束回合，下一位玩家要抽 2 次。'
+      text: '本回合免抽，仍需结束回合。下家要抽 2 张。'
     },
     skip: {
       id: 'skip',
@@ -71,7 +71,7 @@
       glyph: '⏭️',
       need: 'none',
       key: false,
-      text: '不抽牌，直接结束回合。'
+      text: '本回合免抽，仍可出牌。点结束回合换人。'
     },
     shuffle: {
       id: 'shuffle',
@@ -89,7 +89,7 @@
       glyph: '🙏',
       need: 'player',
       key: false,
-      text: '让对方交给你一张牌（他选给哪张）。'
+      text: '指定一位对手。系统代选 1 张交给你，保留最后一张。'
     },
     help: {
       id: 'help',
@@ -98,7 +98,7 @@
       glyph: '🤝',
       need: 'player',
       key: false,
-      text: '让对方主动给你一张牌（他选给哪张）。'
+      text: '选一位有至少 2 张牌的对手，系统代选 1 张交给你。'
     },
     nope: {
       id: 'nope',
@@ -116,7 +116,7 @@
       glyph: '🎴',
       need: 'none',
       key: false,
-      text: '抽 2 张牌，然后可以弃掉其中 0 到 2 张。'
+      text: '立即抽 2 张，抽完继续出牌。回合结束仍要按提示抽牌。'
     },
     nothing: {
       id: 'nothing',
@@ -125,13 +125,13 @@
       glyph: '🃏',
       need: 'none',
       key: false,
-      text: '什么都没发生。它只是用来充数的。'
+      text: '可以打出，减少 1 张手牌。没有其他效果。'
     }
   };
 
   /**
-   * 基础版牌堆构成（4 人局共 56 张）。
-   * 炸弹与拆除的数量随人数在 buildDeck 里动态调整。
+   * 基础版牌堆构成（4 人局共 44 张）。
+   * 炸弹随人数变化，拆除固定 6 张。
    */
   const BASE_COUNTS = {
     defuse: 6,
@@ -156,7 +156,7 @@
     return 4;
   }
 
-  /** 除翻开的那张外，进入牌堆的炸弹数 = 玩家人数 - 1 */
+  /** 进入牌堆的炸弹数 = 玩家人数 - 1 */
   function bombCount(playerCount) {
     return Math.max(1, playerCount - 1);
   }

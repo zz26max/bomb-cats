@@ -11,12 +11,20 @@
   /** xorshift32：小而快，给定种子可完全复现 */
   function seeded(seed) {
     let s = (seed >>> 0) || 0x9e3779b9;
-    return function () {
+    const next = function () {
       s ^= s << 13; s >>>= 0;
       s ^= s >>> 17;
       s ^= s << 5; s >>>= 0;
       return s / 0x100000000;
     };
+    // 从当前状态派生决策流，AI 多做一次选择不会改变下一次洗牌的顺序。
+    next.fork = () => {
+      const branch = seeded((s ^ 0x517cc1b7) >>> 0);
+      // 避免相邻的小整数种子使第一步选择过于接近。
+      for (let i = 0; i < 6; i++) branch();
+      return branch;
+    };
+    return next;
   }
 
   /** Fisher-Yates 原地洗牌 */

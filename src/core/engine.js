@@ -21,6 +21,8 @@
 
   const { CARDS, BASE_COUNTS, PLAYER_LIMITS, startHandSize, bombCount } = CARD_DATA;
 
+  // v2 预留拆除、恢复被中断的抽牌。回放必须使用相同的规则版本。
+  const RULES_VERSION = 2;
   let uid = 0;
   /** 每张实体牌都有唯一实例 id，用于动画追踪与「秘密放回」定位 */
   function makeCard(typeId) {
@@ -50,6 +52,11 @@
 
     const G = {
       rng,
+      aiRng: opt.aiRng || (rng.fork ? rng.fork() : RNG.seeded(RNG.int(rng, 0x100000000))),
+      rulesVersion: RULES_VERSION,
+      drawTask: null,       // 仅在等玩家放回炸弹时跨动作保留
+      turnEndPending: false,
+      firstSafe: true,      // 首张保护在洗牌或首次抽牌后失效
       turn: 0,              // 回合计数
       players: [],
       deck: [],             // 牌堆，index 0 为顶
@@ -74,7 +81,8 @@
         isAI: !(opt.humanIndex === i) && opt.humanIndex != null,
         hand: [],
         alive: true,
-        seen: [],           // 该玩家通过「预测未来」记住的牌（AI 用）
+        seen: [],           // 本人知道的连续顶牌，不含尚未看过的牌
+        uncertain: false,
         revealed: false
       });
     }
@@ -83,34 +91,16 @@
 
     G.deck = buildDeck(playerCount, rng);
 
-    // 先发普通牌，炸弹一律不入手。
-    // 官方规则：炸弹是在发完手牌之后才洗进牌堆的，因此任何人开局手上都不会有炸弹，
-    // 也就不存在「手里攥着一张炸弹猫怎么打」的规则空洞。
+    // 先从实体牌堆拿走每个座位的一张拆除，余下拆除仍可正常发到手里。
     const bombs = G.deck.filter(c => c.type === 'bomb');
-    G.deck = G.deck.filter(c => c.type !== 'bomb');
+    const reserved = G.deck.filter(c => c.type === 'defuse').slice(0, playerCount);
+    G.deck = G.deck.filter(c => c.type !== 'bomb' && !reserved.includes(c));
     RNG.shuffle(G.deck, rng);
-
-    // 发牌
     const handSize = startHandSize(playerCount);
-    G.players.forEach(p => {
-      for (let i = 0; i < handSize; i++) p.hand.push(G.deck.pop());
-    });
-
-    // 每位玩家必得 1 张拆除（原版规则）：从牌堆取，并换出一张普通牌回牌堆
-    G.players.forEach(p => {
-      if (p.hand.some(c => c.type === 'defuse')) return;   // 已经抽到拆除，无需补
-      const idx = G.deck.findIndex(c => c.type === 'defuse');
-      if (idx < 0) return;
-      const defuse = G.deck.splice(idx, 1)[0];
-
-      const rank = c => (c.type === 'nope' ? 60 : 20);
-      let swap = 0, worst = -1;
-      p.hand.forEach((c, i) => {
-        const r = rank(c);
-        if (r > worst) { worst = r; swap = i; }
-      });
-      G.deck.push(p.hand[swap]);
-      p.hand[swap] = defuse;
+    G.players.forEach((p, i) => {
+      p.hand.push(reserved[i]);
+      while (p.hand.length < handSize) p.hand.push(G.deck.pop());
+      RNG.shuffle(p.hand, rng);
     });
 
     // 发牌完成后再把炸弹洗进牌堆
@@ -121,22 +111,11 @@
     // 那样容易被误解成场上真的躺着一张炸弹。
     G.bombTotal = bombs.length;
 
-    // 保证开局第一张不是炸弹：不让任何人在还没出过牌时就炸掉。
-    //
-    // 注意这里必须把炸弹放回一个「均匀随机」的第 2 张之后的位置。
-    // 早期实现是「与第一张非炸弹交换」，而第一张非炸弹几乎总是 index 1，
-    // 结果是把所有本该落在顶部的炸弹（概率 12.5%）全都堆到了 index 1，
-    // 使第二张是炸弹的概率翻倍到 24%——第二个行动的人几乎必中。
-    if (G.deck[0] && G.deck[0].type === 'bomb') {
-      // 可能连续多张炸弹叠在顶部，逐张挪走
-      for (let guard = 0; guard <= bombs.length; guard++) {
-        if (!G.deck.length || G.deck[0].type !== 'bomb') break;
-        if (G.deck.length < 2) break;                 // 只剩一张时无处可挪
-        const topBomb = G.deck.shift();
-        // shift 之后长度变成 n-1，合法插入区间是 [1, n-1]，即「第 2 张之后」
-        const pos = 1 + RNG.int(rng, G.deck.length);
-        G.deck.splice(pos, 0, topBomb);
-      }
+    // 若顶牌是炸弹，与等概率选取的一张非炸弹交换。其余位置仍然对称。
+    if (G.deck[0].type === 'bomb') {
+      const safe = G.deck.filter(c => c.type !== 'bomb');
+      const pos = G.deck.indexOf(RNG.pick(safe, rng));
+      [G.deck[0], G.deck[pos]] = [G.deck[pos], G.deck[0]];
     }
 
     G.current = RNG.int(rng, playerCount);
@@ -177,8 +156,13 @@
     const card = G.deck.shift();
     p.hand.push(card);
     events.push({ type: 'draw', player: pid, card: clone(card), fromTop: true });
-    // 玩家一旦抽到牌，之前看到的顶牌信息全部失效
-    p.seen = [];
+    // 所有人都知道顶牌已移走，保留预览中余下的已知顺序。
+    G.firstSafe = false;
+    G.players.forEach(other => {
+      if (other.seen.length) other.seen = other.seen.slice(1);
+      other.uncertain = false;
+    });
+    G.seenTop = G.seenTop.slice(1);
 
     // 只有炸弹才进入拆除/爆炸结算。这张提前返回曾经被误删，
     // 导致抽到任何牌都会被当成炸弹、白白消耗掉一张拆除，玩家随后必被真炸弹炸死。
@@ -221,11 +205,30 @@
     return false;
   }
 
+  function resetKnowledge(G) {
+    G.firstSafe = false;
+    G.seenTop = [];
+    G.players.forEach(p => { p.seen = []; p.uncertain = false; });
+  }
+
+  // 只根据公开的剩余数量和本人的预览给提示。绝不读取未翻开的牌序。
+  function nextDrawInfo(G, pid) {
+    const p = player(G, pid);
+    const unknown = {kind:'unknown', risk:null};
+    if (!p || !p.alive || !G.deck.length || G.pendingBomb || G.phase !== 'playing') return unknown;
+    if (p.seen.length) return {kind:'known', risk:p.seen[0].type === 'bomb' ? 1 : 0};
+    if (G.firstSafe) return {kind:'protected', risk:0};
+    if (p.uncertain) return unknown;
+    const bombs = Math.max(0, G.bombTotal - G.discard.filter(c => c.type === 'bomb').length);
+    return {kind:'estimate', risk: Math.min(1, bombs / G.deck.length)};
+  }
+
   function reshuffleDiscard(G, events) {
     if (!G.discard.length) {
       // 弃牌堆也空：把已出局玩家留下的牌重新投入牌堆（正常流程不会走到，作为兜底）
       return;
     }
+    resetKnowledge(G);
     G.deck = RNG.shuffle(G.discard.slice(), G.rng);
     G.discard = [];
     events.push({ type: 'reshuffle', count: G.deck.length });
@@ -241,6 +244,7 @@
     const events = [];
     if (G.phase !== 'playing') return { ok: false, error: '对局已结束', events };
     if (G.pendingAction) return { ok: false, error: '等待否决结算', events };
+    if (G.pendingBomb || G.drawTask) return { ok: false, error: '请先完成抽牌', events };
     if (pid !== G.current) return { ok: false, error: '还没轮到你', events };
 
     const found = findInHand(G, pid, cardUid);
@@ -381,6 +385,7 @@
       case 'see': {
         const top = G.deck.slice(0, 3).map(clone);
         player(G, pid).seen = top;
+        player(G, pid).uncertain = false;
         G.seenTop = top;
         events.push({ type: 'peek', player: pid, cards: top });
         pushLog(G, 'action', `${player(G, pid).name} 使用了「预测未来」。`, { private: pid });
@@ -392,18 +397,19 @@
         // 下家要抽 2 次：延迟到下一位玩家开始时生效
         G.attackQueue = 2;
         events.push({ type: 'attack', player: pid, victim: nextAlive(G, pid) });
-        pushLog(G, 'action', `${player(G, pid).name} 使用了「攻击」。`);
+        pushLog(G, 'action', `${player(G, pid).name} 打出「攻击」，本回合免抽，下家需抽 2 张。`);
         break;
       }
       case 'skip': {
         G.mustDraw = false;
         G.pendingDraws = 0;
-        pushLog(G, 'action', `${player(G, pid).name} 使用了「跳过」。`);
+        events.push({ type: 'skip', player: pid });
+        pushLog(G, 'action', `${player(G, pid).name} 打出「跳过」，本回合免抽。`);
         break;
       }
       case 'shuffle': {
         RNG.shuffle(G.deck, G.rng);
-        G.players.forEach(p => { p.seen = []; });
+        resetKnowledge(G);
         events.push({ type: 'shuffle', player: pid, deckSize: G.deck.length });
         pushLog(G, 'action', `${player(G, pid).name} 使用了「洗牌」。`);
         break;
@@ -433,30 +439,12 @@
           type: 'transfer', from: t.id, to: pid, card: clone(given),
           secret: t.isAI === false ? false : true
         });
-        pushLog(G, 'action', `${player(G, pid).name} 对 ${t.name} 使用了「${def.name}」，获得 1 张牌。`);
+        pushLog(G, 'action', `${player(G, pid).name} 对 ${t.name} 使用了「${def.name}」，系统代选并转移了 1 张牌。`);
         break;
       }
       case 'draw2': {
-        const drawn = [];
-        for (let i = 0; i < 2; i++) {
-          const r = resolveDraw(G, pid, events);
-          if (r.exploded) {
-            // 摸两张途中炸了：如果还有其他人活着，回合要交给下家
-            if (G.phase !== 'over') advanceTurn(G, events, true);
-            return { exploded: true };
-          }
-          if (r.empty) break;
-          if (r.needsPlacement) {
-            // 抽到炸弹但用拆除化解了：本回合暂停，等放回炸弹后由 resumeAfterPlacement 继续
-            G.turnEndPending = true;
-            return { needsPlacement: true, turnPaused: true };
-          }
-          if (r.card) drawn.push(clone(r.card));
-        }
-        if (G.phase === 'over') return {};
-        events.push({ type: 'draw2', player: pid, cards: drawn });
-        pushLog(G, 'action', `${player(G, pid).name} 使用了「摸两张」。`);
-        break;
+        pushLog(G, 'action', player(G, pid).name + ' 使用了「摸两张」，立即抽两张。');
+        return startDraws(G, pid, 'draw2', 2, events);
       }
       case 'nothing': {
         pushLog(G, 'action', `${player(G, pid).name} 打出了一张「无效果」。`);
@@ -469,8 +457,7 @@
   }
 
   /**
-   * 帮忙/求饶时，被点名的一方选择交出哪张牌。
-   * 基础版由引擎代为实现（真人玩家则由 UI 弹出选择）。
+   * 帮忙和求饶都由系统代选，优先保留拆除和否决。
    */
   function chooseGive(target, cardType, G) {
     if (!target.hand.length) return -1;
@@ -499,12 +486,22 @@
       return { ok: false, error: '只能由放回炸弹的玩家本人操作', events };
     }
     const pos = Math.max(0, Math.min(G.deck.length, position | 0));
-    G.deck.splice(pos, 0, G.pendingBomb.card);
+    const bomb = G.pendingBomb.card;
+    G.deck.splice(pos, 0, bomb);
     events.push({ type: 'place-bomb', player: pid, position: pos, deckSize: G.deck.length });
     pushLog(G, 'system', `${player(G, pid).name} 把炸弹猫秘密放回了牌堆。`);
     G.pendingBomb = null;
-    // 玩家自己抽牌时看到的顶牌信息，因这次插入而改变
-    player(G, pid).seen = [];
+    G.firstSafe = false;
+    G.seenTop = [];
+    G.players.forEach(p => {
+      if (p.id === pid) {
+        if (pos <= p.seen.length) p.seen.splice(pos, 0, clone(bomb));
+        p.uncertain = false;
+      } else {
+        p.seen = [];
+        p.uncertain = true;
+      }
+    });
     return { ok: true, events };
   }
 
@@ -520,46 +517,51 @@
     }
     if (pid !== G.current) return { ok: false, error: '还没轮到你', events };
 
-    const me = player(G, pid);
-    let exploded = false;
+    if (G.drawTask) return { ok: false, error: '请先完成上次抽牌', events };
+    return startDraws(G, pid, 'end', G.pendingDraws, events);
+  }
 
-    // 逐张结算本回合必须抽的牌
-    for (let i = 0; i < G.pendingDraws; i++) {
+  // 每张抽牌只计一次。回合结束和卡牌效果共享一个可暂停的结算过程，
+  // 但只有结束回合才消耗 pendingDraws，摸两张后仍允许继续出牌。
+  function startDraws(G, pid, source, count, events) {
+    G.drawTask = { player: pid, source, remaining: count, cards: [] };
+    return continueDraws(G, events);
+  }
+
+  function continueDraws(G, events) {
+    const task = G.drawTask;
+    const pid = task.player;
+    const ending = task.source === 'end';
+    let exploded = false;
+    G.turnEndPending = false;
+    while (task.remaining > 0) {
+      task.remaining--;
+      if (ending) G.pendingDraws = task.remaining;
       const r = resolveDraw(G, pid, events);
       if (r.exploded) { exploded = true; break; }
+      if (r.empty) break;
       if (r.needsPlacement) {
-        // 抽到炸弹但用拆除化解了：暂停结束流程，等 placeBomb 后由 resumeAfterPlacement 接着走
-        G.turnEndPending = true;
+        G.turnEndPending = true; // 与既有单机和服务端交接接口兼容
         return { ok: true, events, needsPlacement: true, turnPaused: true };
       }
-      // 牌堆被抽空时提前收尾，避免空转
-      if (r.empty) break;
+      if (!ending) task.cards.push(clone(r.card));
     }
 
-    // 已经分出胜负（有人在这次抽牌中出局）就不要再推进回合
-    if (G.phase === 'over') return { ok: true, events, exploded };
-    if (checkVictory(G, events)) return { ok: true, events, exploded };
-
-    // 抽牌者自己可能已经出局（抽到炸弹且无拆除，且场上仍有其他人存活），
-    // 此时必须从「出局者」往后找下一个还活着的人，且不能再执行攻击队列。
-    if (!me.alive) {
-      advanceTurn(G, events, true);
-      return { ok: true, events, exploded };
+    G.drawTask = null;
+    if (G.phase !== 'over' && !checkVictory(G, events)) {
+      if (exploded || ending) advanceTurn(G, events, exploded);
+      else events.push({ type: 'draw2', player: pid, cards: task.cards });
     }
-
-    advanceTurn(G, events);
     return { ok: true, events, exploded };
   }
 
-  /** 拆除结算完毕（从 endTurn 的暂停中恢复） */
   function resumeAfterPlacement(G, pid) {
     const events = [];
-    if (!G.turnEndPending) return { ok: false, error: '无需恢复', events };
-    G.turnEndPending = false;
-    if (G.phase === 'over') return { ok: true, events };
-    if (checkVictory(G, events)) return { ok: true, events };
-    advanceTurn(G, events);
-    return { ok: true, events };
+    if (G.pendingBomb || !G.turnEndPending || !G.drawTask ||
+        G.current !== pid || G.drawTask.player !== pid || G.phase !== 'playing') {
+      return { ok: false, error: '当前无法继续抽牌', events };
+    }
+    return continueDraws(G, events);
   }
 
   function advanceTurn(G, events, fromDead) {
@@ -604,7 +606,7 @@
     const moves = { playable: [], needTarget: [], canEnd: false };
     if (G.phase !== 'playing' || pid !== G.current) return moves;
     if (G.pendingAction) return moves;
-    if (G.pendingBomb) return moves;
+    if (G.pendingBomb || G.drawTask) return moves;
 
     const me = player(G, pid);
     // 目标必须至少有 2 张手牌：只剩 1 张时不能交出，否则会让对手空手等死
@@ -629,7 +631,10 @@
 
   /** 只读快照，供 UI 渲染；隐藏他人手牌细节 */
   function getState(G) {
+    const viewer = G.players.find(p => !p.isAI);
     return {
+      rulesVersion: RULES_VERSION,
+      nextDraw: viewer ? nextDrawInfo(G, viewer.id) : null,
       turn: G.turn,
       phase: G.phase,
       winner: G.winner,
@@ -639,7 +644,11 @@
       discardSize: G.discard.length,
       discardTop: G.discard.length ? clone(G.discard[G.discard.length - 1]) : null,
       bombTotal: G.bombTotal || 0,
-      pendingBomb: G.pendingBomb ? { player: G.pendingBomb.player } : null,
+      pendingBomb: G.pendingBomb ? {
+        player: G.pendingBomb.player,
+        remaining: G.drawTask ? G.drawTask.remaining : 0,
+        source: G.drawTask ? G.drawTask.source : 'end'
+      } : null,
       // 公开信息：谁打了什么、已经打出几张否决。不暴露「下一个该谁回应」，
       // 否则等于告诉所有人谁手里攥着否决。
       pendingAction: G.pendingAction ? {
@@ -648,7 +657,7 @@
         target: G.pendingAction.target,
         nopes: G.pendingAction.nopes.map(n => ({ player: n.player, card: clone(n.card) }))
       } : null,
-      seenTop: G.seenTop.slice(),
+      seenTop: viewer ? viewer.seen.map(clone) : [],
       log: G.log.slice(-40),
       players: G.players.map(p => ({
         id: p.id, name: p.name, isAI: p.isAI, alive: p.alive,
@@ -670,9 +679,9 @@
   }
 
   return {
-    createGame, playCard, endTurn, placeBomb, resumeAfterPlacement,
+    RULES_VERSION, createGame, playCard, endTurn, placeBomb, resumeAfterPlacement,
     respondNope, passResponse, pendingResponder,
-    legalMoves, getState, dump,
+    legalMoves, getState, nextDrawInfo, dump,
     _internal: { buildDeck, nextAlive, resolveDraw, makeCard, applyCardEffect }
   };
 });

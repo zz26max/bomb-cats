@@ -3,11 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<meta name="description" content="炸弹猫 · 单机版卡牌对战小游戏">
-<title>炸弹猫 · 单机版</title>
+<meta name="description" content="炸弹猫 · 2 至 5 人回合制卡牌游戏。出牌、拆弹，留到最后。">
+<title>炸弹猫 · 卡牌对战</title>
 <link rel="icon" type="image/png" sizes="32x32" href="assets/brand/favicon-32.png">
 <link rel="apple-touch-icon" href="assets/brand/icon-180.png">
-<link rel="stylesheet" href="styles/main.css">
+<link rel="preload" as="image" href="assets/art/banner.webp">
+<link rel="stylesheet" href="styles/main.css?v=d303e266d069">
+<link rel="stylesheet" href="styles/box.css?v=a878961ca536">
+<link rel="stylesheet" href="styles/table.css?v=7cda654c2dbc">
 </head>
 <body>
 
@@ -26,14 +29,11 @@
 <!-- ICON_SPRITE_END -->
 
 
-<div class="app">
+<div class="app" inert>
 
   <!-- ============ 顶栏 ============ -->
   <header class="topbar">
-    <div class="brand">
-      <img class="brand-cn" src="assets/brand/logo-cn.svg" alt="炸弹猫">
-      <img class="brand-en" src="assets/brand/logo-en.svg" alt="Exploding Cats">
-    </div>
+    <h1 class="brand logo-type"><span>炸</span><span>弹</span><span>猫</span></h1>
     <div class="spacer"></div>
 
     <div class="deck-info">
@@ -41,31 +41,31 @@
       <span class="stat bomb-mark" id="bombCount" title="本局牌堆里的炸弹猫总数"><svg class="ic" aria-hidden="true"><use href="#ic-bomb"></use></svg><span class="k">炸弹</span><b id="bombTotal">0</b></span>
     </div>
 
-    <button class="btn icon" id="btnSound" title="音效开关"><svg class="ic" aria-hidden="true"><use href="#ic-sound-on"></use></svg></button>
-    <button class="btn small icon-text" id="btnRestart" title="重开一局"><svg class="ic" aria-hidden="true"><use href="#ic-restart"></use></svg><span>重开</span></button>
+    <button class="btn icon" id="btnSound" aria-label="音效" aria-pressed="true" title="关闭音效"><svg class="ic" aria-hidden="true"><use href="#ic-sound-on"></use></svg></button>
+    <button class="btn small icon-text" id="btnRestart" aria-label="重开一局" title="重开一局" aria-haspopup="dialog"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><use href="#ic-restart"></use><path class="room-exit" d="M11 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h6m-1-8h11m-5-5 5 5-5 5" stroke="currentColor" stroke-width="2.25" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span>重开</span></button>
     <!-- 手机端日志抽屉入口（桌面隐藏；桌面仍用右下角浮层日志面板） -->
-    <button class="btn icon" id="btnLogDrawer" aria-label="对局日志" title="对局日志"><svg class="ic" aria-hidden="true"><use href="#ic-log"></use></svg></button>
+    <button class="btn icon" id="btnLogDrawer" aria-label="对局日志" title="对局日志" aria-controls="logPanel" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#ic-log"></use></svg></button>
   </header>
 
   <!-- ============ 牌桌 ============ -->
   <main class="table">
 
     <!-- 对手区 -->
-    <section class="opponents" id="opponents"></section>
+    <section class="opponents" id="opponents" aria-label="对手"></section>
 
     <!-- 中央舞台 -->
-    <section class="stage">
-      <div class="round-chip" aria-label="回合"><span>第</span><b id="seedLabel">0</b><span>回合</span></div>
+    <section class="stage" aria-label="桌面">
+      <div class="round-chip"><span>第</span><b id="seedLabel">0</b><span>回合</span></div>
 
       <div class="piles">
         <!-- 牌堆 -->
         <div class="pile">
-          <div class="pile-stack" id="pileStack">
+          <div class="pile-stack" id="pileStack" role="button" tabindex="-1" aria-disabled="true" aria-label="牌堆">
             <div class="layer" style="transform:translate(3px,3px)"></div>
             <div class="layer" style="transform:translate(2px,2px)"></div>
             <div class="layer" style="transform:translate(1px,1px)"></div>
             <div class="layer">
-              <span class="badge-num"></span>
+              <span class="badge-num" aria-hidden="true"></span>
             </div>
           </div>
           <span class="label">牌堆</span>
@@ -80,15 +80,15 @@
       </div>
 
       <!-- 抽牌提示：抽到什么牌直接摊在台面上 -->
-      <div class="draw-flash" id="drawFlash">
+      <div class="draw-flash" id="drawFlash" aria-hidden="true">
         <span class="label">你抽到了</span>
         <div class="card-slot" id="drawFlashCard"></div>
       </div>
 
-      <div class="prompt" id="prompt">准备开始…</div>
+      <div class="prompt" id="prompt" role="status" aria-atomic="true">准备开始…</div>
 
       <!-- 否决回应条：上一张牌等待结算、且轮到你决定要不要打断时出现 -->
-      <div class="nope-bar" id="nopeBar" role="dialog" aria-label="是否使用否决">
+      <div class="nope-bar" id="nopeBar" role="group" aria-labelledby="nopeTitle" aria-describedby="nopeSub" inert>
         <div class="nb-copy">
           <div class="nb-title" id="nopeTitle">有人打出了一张牌</div>
           <div class="nb-sub">
@@ -103,7 +103,7 @@
       </div>
 
       <!-- 说明条（触摸端：选中手牌 / 弃牌堆顶 / 选目标）；桌面不显示 -->
-      <div class="inspect" id="inspect">
+      <div class="inspect" id="inspect" inert>
         <span class="i-name"></span>
         <span class="i-text"></span>
         <button class="i-go" type="button" disabled>出牌</button>
@@ -111,34 +111,39 @@
       </div>
 
       <!-- 「预测未来」浮层 -->
-      <div class="peek-panel" id="peekPanel">
+      <div class="peek-panel" id="peekPanel" role="button" tabindex="-1" aria-hidden="true" inert>
         <div class="title">预测未来 · 牌堆顶 3 张</div>
         <div class="cards" id="peekCards"></div>
         <div class="hint">点击任意处关闭</div>
       </div>
 
       <!-- 中央飘字 -->
-      <div class="floater" id="floater"></div>
+      <div class="floater" id="floater" role="status" aria-atomic="true"></div>
     </section>
 
     <!-- 手牌与操作 -->
     <section class="handzone">
-      <div class="hand" id="hand"></div>
+      <div class="hand" id="hand" role="group" aria-label="手牌，方向键选择，回车出牌"></div>
       <div class="actions">
         <div class="myplate" id="myPlate">
           <img class="plate-cat" src="assets/cats/cat-01.webp" alt="">
           <span class="nm">你</span>
           <span class="tag">等待中</span>
         </div>
-        <span class="hand-count" id="handCount">0 张</span>
+        <button class="btn hand-open" id="btnHand" type="button" aria-haspopup="dialog" title="展开手牌">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M5.8 18 2 6l10-3 1 3"/><rect x="8" y="7" width="13" height="15" rx="2"/><path d="m14.5 11 2.8 3.5-2.8 3.5-2.8-3.5z"/></svg>
+          <span class="expand-label">展开手牌</span><span class="hand-count" id="handCount">0 张</span>
+        </button>
         <div class="action-btns">
-          <button class="btn icon-text" id="btnHint"><svg class="ic" aria-hidden="true"><use href="#ic-hint"></use></svg><span>提示</span></button>
+          <button class="btn" type="button" id="btnWatch" aria-pressed="false" hidden>加速观战</button>
+          <button class="btn primary" type="button" id="btnWatchRestart" hidden>再来一局</button>
+          <button class="btn icon-text" id="btnHint" aria-label="提示，查看抽牌风险和可出的手牌数"><svg class="ic" aria-hidden="true"><use href="#ic-hint"></use></svg><span>提示</span></button>
           <button class="btn primary icon-text" id="btnEnd"><svg class="ic" aria-hidden="true"><use href="#ic-endturn"></use></svg><span>结束回合 · 抽牌</span></button>
         </div>
       </div>
 
-      <!-- 炸弹放回位置选择条（触摸 / 窄屏的放置状态）；桌面不显示 -->
-      <div class="place-bar" id="placeBar">
+      <!-- 键鼠与触屏共用的位置选择，保留快速按钮并开放所有合法位置。 -->
+      <div class="place-bar" id="placeBar" role="group" aria-label="选择放回炸弹的位置" inert>
         <div class="pb-title">炸弹放回哪里？</div>
         <div class="pb-grid">
           <button class="pb-slot" type="button" data-slot="1">第 1 张</button>
@@ -148,6 +153,7 @@
           <button class="pb-slot" type="button" data-slot="5">第 5 张</button>
           <button class="pb-slot" type="button" data-slot="6">最底部</button>
         </div>
+        <select class="pb-exact" id="pbExact" aria-label="从所有位置中选择" hidden></select>
         <button class="pb-ok" type="button" disabled>请选择位置</button>
       </div>
     </section>
@@ -156,110 +162,140 @@
 </div>
 
 <!-- ============ 日志面板（默认折叠，避免长期占据桌面） ============ -->
-<aside class="logpanel hidden" id="logPanel">
+<aside class="logpanel hidden" id="logPanel" aria-label="对局日志" inert>
   <div class="head">
     <span>对局日志</span>
     <span class="spacer"></span>
-    <button id="btnLog" title="收起"><svg class="ic" aria-hidden="true"><use href="#ic-close"></use></svg></button>
+    <button id="btnLog" aria-label="收起日志" title="收起"><svg class="ic" aria-hidden="true"><use href="#ic-close"></use></svg></button>
   </div>
-  <div class="loglist" id="logList"></div>
+  <div class="loglist" id="logList" tabindex="0" aria-label="最近的对局事件" role="region"></div>
 </aside>
 <!-- 手机端日志抽屉的半透明遮罩（桌面不显示） -->
 <div class="log-mask" id="logMask"></div>
-<button class="btn log-toggle icon-text" id="btnLogToggle"><svg class="ic" aria-hidden="true"><use href="#ic-log"></use></svg><span>日志</span></button>
+<button class="btn log-toggle icon-text" id="btnLogToggle" inert><svg class="ic" aria-hidden="true"><use href="#ic-log"></use></svg><span>日志</span></button>
 
 <!-- ============ 开局设置 ============ -->
-<div class="modal-mask" id="modalSetup">
-  <div class="modal">
-    <div class="modal-hero">
-      <img class="modal-banner" src="assets/art/banner.webp" alt="炸弹猫">
-    </div>
-    <p class="sub">轮流出牌、抽牌，抽到炸弹猫又没有「拆除」就出局。活到最后的人获胜。</p>
-
-    <div class="field">
-      <label>对局模式</label>
-      <div class="segmented" id="setupMode" data-value="local">
-        <button data-v="local" class="on">单机 · 对 AI</button>
-        <button data-v="online">联机 · 和朋友</button>
-      </div>
-    </div>
-
-    <div id="offlineFields">
-      <div class="field">
-        <label>玩家人数</label>
-        <div class="segmented" id="setupPlayers" data-value="4">
-          <button data-v="2">2 人</button>
-          <button data-v="3">3 人</button>
-          <button data-v="4" class="on">4 人</button>
-          <button data-v="5">5 人</button>
+<div class="modal-mask show" id="modalSetup" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="setupTitle">
+  <div class="box-cards" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  <div class="game-box">
+    <div class="box-scroll" id="boxScroll">
+      <header class="box-art">
+        <h1 id="setupTitle"><span>炸</span><span>弹</span><span>猫</span></h1>
+        <img class="modal-banner" src="assets/art/banner.webp" alt="" fetchpriority="high">
+      </header>
+      <div class="box-options">
+        <div class="mode-line">
+          <div class="segmented" id="setupMode" role="group" aria-label="对局模式" data-value="local">
+            <button data-v="local" class="on" aria-pressed="true">单机对战</button>
+            <button data-v="online" aria-pressed="false">好友联机</button>
+          </div>
+          <button id="btnRules" class="book-link" aria-haspopup="dialog"><svg class="ic" aria-hidden="true"><use href="#ic-log"></use></svg>玩法</button>
         </div>
-      </div>
 
-      <div class="field">
-        <label>AI 难度</label>
-        <div class="segmented" id="setupDiff">
-          <button data-v="easy">轻松</button>
-          <button data-v="normal" class="on">普通</button>
-          <button data-v="hard">困难</button>
+        <div id="offlineFields">
+          <details id="customGame">
+            <summary>
+              <span id="setupSummary">4 人 · 普通</span>
+              <span class="custom-link">自定义</span>
+            </summary>
+            <div class="field">
+              <div class="option-caption" id="playerLabel">玩家人数<span>包括你自己</span></div>
+              <div class="segmented" id="setupPlayers" role="group" aria-labelledby="playerLabel" data-value="4">
+                <button data-v="2">2 人</button>
+                <button data-v="3">3 人</button>
+                <button data-v="4" class="on">4 人</button>
+                <button data-v="5">5 人</button>
+              </div>
+            </div>
+            <div class="field">
+              <div class="option-caption" id="diffLabel">AI 难度</div>
+              <div class="segmented" id="setupDiff" role="group" aria-labelledby="diffLabel" data-value="normal">
+                <button data-v="easy">轻松</button>
+                <button data-v="normal" class="on">普通</button>
+                <button data-v="hard">困难</button>
+              </div>
+              <p class="diff-hint" id="diffHint"></p>
+            </div>
+            <div class="field">
+              <div class="option-caption">玩家昵称<span>最多 10 个字</span></div>
+              <div class="names" id="names"></div>
+            </div>
+          </details>
         </div>
-        <p class="diff-hint" id="diffHint">偶尔看牌、偶尔躲避，但经常判断失误，大致势均力敌。</p>
-      </div>
 
-      <div class="field">
-        <label>玩家名单</label>
-        <div class="names" id="names"></div>
-      </div>
-    </div>
-
-    <!-- 联机：创建 / 加入 -->
-    <div id="netPanel" style="display:none">
-      <div class="field">
-        <label>昵称</label>
-        <input class="net-input" id="netName" type="text" maxLength="10" placeholder="你的名字">
-      </div>
-      <div class="field">
-        <label>房间</label>
-        <div class="net-actions">
-          <button class="btn primary" id="btnCreateRoom">创建房间</button>
-          <span class="net-or">或</span>
-          <input class="net-input code" id="netCode" type="text" maxLength="4" placeholder="房间码" autocomplete="off">
-          <button class="btn" id="btnJoinRoom">加入</button>
+        <div id="netPanel" hidden>
+          <div id="noRooms" hidden>
+            <strong>这里可以单机玩</strong>
+            <p>好友联机需要房间服务。请和朋友一起打开提供房间的游戏地址。</p>
+            <details><summary>如何开启房间服务</summary>
+              <p>在完整项目目录运行 <code>node server/server.js</code>，用浏览器打开它显示的地址。朋友在同一网络下通过房主的局域网地址和相同端口加入。</p>
+            </details>
+          </div>
+          <div id="netFields">
+            <label class="option-caption" for="netName">你的昵称</label>
+            <input class="net-input" id="netName" type="text" maxlength="10" placeholder="玩家" autocomplete="off">
+            <div class="net-actions">
+              <button class="box-btn" id="btnCreateRoom">创建房间</button>
+              <span class="net-or">或</span>
+              <input class="net-input code" id="netCode" type="text" maxlength="4" placeholder="房间码" aria-label="4 位房间码" autocomplete="off" autocapitalize="characters" spellcheck="false">
+              <button class="box-btn" id="btnJoinRoom">加入</button>
+            </div>
+          </div>
         </div>
-        <p class="net-hint" id="netHint">需要先启动服务器：<code>node server/server.js</code></p>
+        <div id="lobbyPanel" hidden>
+          <div class="lobby-code">房间码 <button id="btnCopyCode" class="box-btn" title="复制房间码"><b id="lobbyCode"></b>复制</button></div>
+          <div class="lobby-players" id="lobbyPlayers"></div>
+        </div>
+        <p role="status" id="netHint" hidden></p>
       </div>
     </div>
-
-    <!-- 联机：等待室（创建/加入成功后显示） -->
-    <div id="lobbyPanel" style="display:none">
-      <div class="lobby-code">房间码 <b id="lobbyCode" title="点击复制">----</b></div>
-      <div class="lobby-players" id="lobbyPlayers"></div>
-      <p class="net-hint">把房间码告诉朋友，他们在同一页面点「加入」即可。</p>
+    <div class="box-actions">
+      <button class="box-btn" id="btnBackSolo" hidden>返回单机</button>
+      <button class="box-btn start-btn" id="btnStart">开始对局</button>
     </div>
-
-    <div class="modal-actions" style="margin-top:16px">
-      <button class="btn primary" id="btnStart" style="flex:1">开始对局</button>
-    </div>
-
-    <details class="rules">
-      <summary>怎么看懂这局牌</summary>
-      <div class="body">
-        <b>回合流程</b>：出任意张牌 → 点击牌堆（或按空格）→ 必须抽 1 张。<br>
-        <b>炸弹猫</b>：抽到它，手上有 <code>拆除</code> 就能活，否则出局。<br>
-        <b>预测未来</b>：看牌堆顶 3 张，能提前知道要不要躲。<br>
-        <b>攻击</b>：让下家连抽 2 张，是逼人送命的主力。<br>
-        <b>跳过</b>：这回合不抽牌，风险高时的保命牌。<br>
-        <b>求饶 / 帮忙</b>：从对手手里抢一张牌，但对方只剩 1 张时不能抢。<br>
-        <b>否决</b>：取消刚打出的牌；别人也能再否决它，奇数次失效、偶数次照常生效。<br>
-        <b>洗牌</b>：重洗牌堆，会把自己记住的顶牌信息一并洗掉。
-      </div>
-    </details>
   </div>
 </div>
 
+<dialog class="guide" id="gameGuide" aria-labelledby="guideTitle">
+  <header>
+    <h2 id="guideTitle">怎么玩</h2>
+    <button class="close-book" aria-label="关闭玩法" autofocus><svg class="ic" aria-hidden="true"><use href="#ic-close"></use></svg></button>
+  </header>
+  <div class="book-body" tabindex="0" role="region" aria-label="玩法说明">
+    <b>避开炸弹，留到最后。</b>
+    <p>每人开局至少有 1 张拆除。轮到你时，可以出任意张牌，也可以直接结束回合。通常要抽 1 张，抽到炸弹又没有拆除就出局。</p>
+    <p>打出一张牌后，其他玩家可以否决。否决次数为奇数时，原牌失效，偶数次则生效。抽牌、拆除和放回炸弹都不能被否决。</p>
+    <h3>11 种牌</h3>
+    <dl id="ruleCards"></dl>
+    <h3>怎么操作</h3>
+    <p>触屏轻点手牌看说明，再点同一张或「出牌」确认。需要指定对手时，点亮起的头像。鼠标可单击直接出牌。</p>
+    <p>用 Tab 切到手牌，左右方向键选牌，Enter 确认，Esc 取消。焦点在空白处时，空格结束回合。</p>
+  </div>
+</dialog>
+
+<dialog class="guide" id="handBook" aria-labelledby="handTitle">
+  <header>
+    <h2 id="handTitle">我的手牌</h2>
+    <button class="close-book" aria-label="收起手牌" autofocus><svg class="ic" aria-hidden="true"><use href="#ic-close"></use></svg></button>
+  </header>
+  <div class="book-body" id="handList" role="list" aria-label="逐张手牌"></div>
+</dialog>
+
+<dialog class="guide" id="exitGame" aria-labelledby="exitTitle" aria-describedby="exitNote">
+  <header><h2 id="exitTitle">结束本局？</h2></header>
+  <section class="exit-body">
+    <p id="exitNote"></p>
+    <div class="exit-actions">
+      <button type="button" id="btnStay" autofocus>继续玩</button>
+      <button type="button" id="btnExit">结束本局</button>
+    </div>
+  </section>
+</dialog>
+
 <!-- ============ 结算 ============ -->
-<div class="modal-mask" id="modalResult">
+<div class="modal-mask" id="modalResult" role="dialog" aria-modal="true" aria-labelledby="resultTitle" aria-hidden="true" inert>
   <div class="modal">
-    <img class="result-art" id="resultArt" src="assets/art/win.webp" alt="">
+    <div id="resultPicture"></div>
     <div class="result-title win" id="resultTitle">你是最后的赢家！</div>
     <p class="result-sub" id="resultSub"></p>
 
@@ -276,18 +312,20 @@
 </div>
 
 <!-- 特效层 -->
-<canvas id="fx"></canvas>
+<canvas id="fx" aria-hidden="true"></canvas>
 <div class="screen-flash" id="flash"></div>
 
 <!-- ============ 脚本（按依赖顺序加载） ============ -->
-<script src="src/core/cards.js"></script>
-<script src="src/core/rng.js"></script>
-<script src="src/core/engine.js"></script>
-<script src="src/ai/ai.js"></script>
-<script src="src/ui/audio.js"></script>
-<script src="src/ui/view.js"></script>
-<script src="src/net/net.js"></script>
-<script src="src/main.js"></script>
+<script src="src/core/cards.js?v=e6ad474dc94f"></script>
+<script src="src/core/rng.js?v=7d00065cdddc"></script>
+<script src="src/core/engine.js?v=c73d033a9166"></script>
+<script src="src/ai/ai.js?v=90a7e6efcc18"></script>
+<script src="src/ui/audio.js?v=139272e2110b"></script>
+<script src="src/ui/view.js?v=3f69b48ec910"></script>
+<script src="src/net/net.js?v=ac433ce7d7a6"></script>
+<script src="src/ui/setup.js?v=565718861f9a"></script>
+<script src="src/ui/table-controls.js?v=83e8756fe50f"></script>
+<script src="src/main.js?v=58acf2b3df10"></script>
 
 </body>
 </html>

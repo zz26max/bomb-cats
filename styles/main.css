@@ -1653,6 +1653,7 @@ body {
   transition: opacity .24s ease;
 }
 
+.modal-mask[aria-hidden="true"] { visibility: hidden; }
 .modal-mask.show { opacity: 1; pointer-events: auto; }
 
 .modal {
@@ -1682,273 +1683,7 @@ body {
 
 .modal-mask.show .modal { transform: translateY(0) scale(1); }
 
-.modal h2 {
-  margin: 0 0 4px;
-  font-size: 20px;
-  letter-spacing: .04em;
-}
-
-/* 开局横幅：铺满面板顶部，保留素材原本约 3:1 的比例，不再裁成细条 */
-.modal-hero {
-  margin: 0 -22px 14px;
-  border-radius: 20px 20px 0 0;
-  overflow: hidden;
-  background: #0b0807;
-}
-.modal-banner {
-  display: block;
-  width: 100%;
-  aspect-ratio: 3.03 / 1;
-  object-fit: cover;
-}
-
-.modal .sub {
-  margin: 0 0 12px;
-  font-size: 12.5px;
-  color: var(--dim);
-  line-height: 1.65;
-}
-
-.field { margin-bottom: 10px; }
-
-.field > label {
-  display: block;
-  font-size: 11px;
-  /* 中文标签的字距要收紧：.12em 会让「对局模式」读成「对局 模式」两截 */
-  letter-spacing: .06em;
-  color: var(--faint);
-  text-transform: uppercase;
-  margin-bottom: 5px;
-}
-
-/* 分段选择器：未选是暗木槽，选中直接变成一枚金色筹码 */
-.segmented {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  padding: 3px;
-  border-radius: 12px;
-  background: rgba(0, 0, 0, .28);
-  border: 1px solid rgba(255, 240, 208, .08);
-}
-
-.segmented button {
-  flex: 1 1 0;
-  min-width: 62px;
-  padding: 8px 6px;
-  border-radius: 9px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--dim);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background .15s ease, color .15s ease, border-color .15s ease, box-shadow .15s ease;
-}
-
-@media (hover: hover) {
-  .segmented button:hover { background: rgba(255, 240, 208, .06); color: var(--txt); }
-}
-.segmented button.on {
-  background: linear-gradient(180deg, #f7d995, #e3bb6a);
-  border-color: #f0c878;
-  color: #241a06;
-  font-weight: 800;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, .55),
-    0 2px 8px rgba(0, 0, 0, .28);
-}
-
-/* 难度说明：一句话解释这档 AI 的行为，避免玩家只能靠猜 */
-.diff-hint {
-  margin: 7px 0 0;
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: var(--faint);
-}
-
-/* ---------- 联机面板 ---------- */
-.net-input {
-  flex: 1;
-  min-width: 0;
-  padding: 9px 11px;
-  border-radius: 9px;
-  border: 1px solid var(--line);
-  background: rgba(0, 0, 0, .35);
-  color: var(--txt);
-  font: inherit;
-  font-size: 13px;
-  transition: border-color .16s ease;
-}
-.net-input:focus { outline: none; border-color: var(--gold); }
-.net-input.code {
-  flex: 0 1 110px;
-  text-align: center;
-  letter-spacing: .3em;
-  text-transform: uppercase;
-  font-weight: 800;
-}
-
-.net-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.net-actions .btn { flex: none; }
-.net-or { font-size: 11px; color: var(--faint); flex: none; }
-
-.net-hint {
-  margin: 8px 0 0;
-  font-size: 11.5px;
-  line-height: 1.6;
-  color: var(--faint);
-}
-.net-hint code {
-  background: rgba(255, 255, 255, .08);
-  padding: 1px 5px;
-  border-radius: 4px;
-  font-size: 11px;
-}
-
-/* 等待室 */
-.lobby-code {
-  margin-bottom: 10px;
-  font-size: 13px;
-  color: var(--dim);
-  text-align: center;
-}
-.lobby-code b {
-  display: inline-block;
-  margin-left: 8px;
-  padding: 3px 14px;
-  border-radius: 9px;
-  border: 1px dashed rgba(217, 176, 97, .55);
-  color: var(--gold-2);
-  font-size: 20px;
-  letter-spacing: .35em;
-  text-indent: .35em;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  user-select: all;
-}
-.lobby-players {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-  justify-content: center;
-  margin-bottom: 8px;
-  min-height: 30px;
-}
-.lobby-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--panel);
-  font-size: 12.5px;
-  color: var(--txt);
-}
-.lobby-chip.off { opacity: .45; filter: grayscale(.6); }
-.lobby-chip .host-tag {
-  font-size: 9.5px;
-  font-weight: 800;
-  letter-spacing: .08em;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: rgba(217, 176, 97, .22);
-  color: var(--gold-2);
-}
-.lobby-chip .off-tag {
-  font-size: 9.5px;
-  font-weight: 800;
-  letter-spacing: .08em;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: rgba(229, 72, 77, .2);
-  color: var(--red-2);
-}
-
-/* 玩家名单编辑 */
-.names { display: flex; flex-direction: column; gap: 5px; }
-
-.name-row { display: flex; align-items: center; gap: 8px; }
-
-.name-row .seat {
-  width: 22px;
-  height: 22px;
-  border-radius: 7px;
-  display: grid;
-  place-items: center;
-  font-size: 10px;
-  font-weight: 800;
-  background: var(--panel-2);
-  color: var(--dim);
-  flex: none;
-}
-
-.name-row input {
-  flex: 1;
-  min-width: 0;
-  padding: 6px 10px;
-  border-radius: 9px;
-  border: 1px solid var(--line);
-  background: rgba(0, 0, 0, .35);
-  color: var(--txt);
-  font: inherit;
-  font-size: 13px;
-  transition: border-color .16s ease;
-}
-
-.name-row input:focus { outline: none; border-color: var(--gold); }
-.name-row input:read-only { color: var(--faint); cursor: not-allowed; }
-
-.name-row .tag {
-  font-size: 9px;
-  letter-spacing: .1em;
-  padding: 3px 7px;
-  border-radius: 5px;
-  background: rgba(91,157,255,.16);
-  color: var(--blue);
-  font-weight: 700;
-  flex: none;
-}
-
-/* 规则说明折叠块 */
-details.rules {
-  margin-top: 2px;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  background: rgba(0, 0, 0, .22);
-  overflow: hidden;
-}
-
-details.rules summary {
-  padding: 7px 12px;
-  cursor: pointer;
-  font-size: 12px;
-  color: var(--dim);
-  font-weight: 600;
-  list-style: none;
-}
-details.rules summary::-webkit-details-marker { display: none; }
-details.rules summary::before { content: "▸ "; color: var(--gold); }
-details.rules[open] summary::before { content: "▾ "; }
-
-details.rules .body {
-  padding: 2px 14px 13px;
-  font-size: 11.5px;
-  line-height: 1.85;
-  color: var(--dim);
-}
-
-details.rules .body b { color: var(--gold-2); }
-details.rules .body code {
-  background: rgba(255,255,255,.08);
-  padding: 1px 5px;
-  border-radius: 4px;
-  font-size: 11px;
-}
-
-/* 结算弹层 */
+/* 开局、玩法和手牌册见 box.css。 */
 #modalResult .modal {
   width: min(480px, 100%);
   padding-top: 24px;
@@ -2269,9 +2004,168 @@ details.rules .body code {
    ========================================================================== */
 
 /* 说明条：默认不占布局、不可见；具体外观在 @media (max-width:620px) 里定义 */
-.inspect { display: none; }
+/* ---------- 卡牌说明条（触屏笔记本也可操作） ---------- */
+#inspect {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 8px;
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  height: 72px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line-2);
+  background: rgba(10, 8, 7, .94);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .55);
+  z-index: 30;
+  opacity: 0;
+  translate: 0 8px;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 160ms ease, translate 160ms ease;
+}
+#inspect.show {
+  opacity: 1;
+  translate: 0 0;
+  visibility: visible;
+  pointer-events: auto;
+}
+#inspect .i-name {
+  grid-column: 1;
+  grid-row: 1;
+  font-size: 16px;
+  font-weight: 900;
+  color: var(--gold-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#inspect .i-text {
+  grid-column: 1;
+  grid-row: 2;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--txt);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+#inspect .i-go {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  min-width: 88px;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--gold);
+  background: linear-gradient(180deg, var(--gold-2), var(--gold));
+  color: #241a06;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+#inspect .i-go:disabled { opacity: .4; cursor: not-allowed; }
+#inspect .i-close {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  align-self: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  border: 1px solid var(--line-2);
+  background: var(--panel-2);
+  color: var(--txt);
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+#inspect .i-go:active:not(:disabled),
+#inspect .i-close:active,
+#inspect .i-target:active,
+#inspect .i-cancel:active { scale: .95; }
 
-/* 炸弹放回位置条：盖住手牌区 + 按钮行（默认隐藏；只在触摸 / 窄屏的放置状态显示） */
+/* 目标栏：说明条切成一行按钮（取消 + 每个可选对手） */
+#inspect.targeting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+}
+#inspect.targeting .i-name,
+#inspect.targeting .i-text,
+#inspect.targeting .i-go,
+#inspect.targeting .i-close { display: none; }
+#inspect .i-cancel {
+  flex: 0 0 auto;
+  height: 44px;
+  min-width: 44px;
+  padding: 0 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line-2);
+  background: transparent;
+  color: var(--dim);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+#inspect .i-target {
+  flex: 1 1 0;
+  /* 5 人局有 4 个目标：允许压到 0 再靠名字省略，宁可紧凑也别把目标栏撑出屏幕 */
+  min-width: 0;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 5px;
+  border-radius: 10px;
+  border: 1px solid var(--line-2);
+  background: var(--panel-2);
+  color: var(--txt);
+  font: inherit;
+  cursor: pointer;
+  overflow: hidden;
+}
+#inspect .i-target .t-cat {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  flex: none;
+  object-fit: cover;
+}
+#inspect .i-target .t-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  line-height: 1.15;
+}
+#inspect .i-target .t-name {
+  max-width: 100%;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#inspect .i-target .t-count { font-size: 9px; color: var(--dim); }
+
+/* 说明条/目标栏出现时，它本身就是操作提示：收起桌上那句状态，
+   同时收掉牌堆标签与抽牌提示，避免文字彼此压叠。 */
+.stage.inspecting .prompt,
+.stage.inspecting .pile .label,
+.stage.inspecting .draw-cue { display: none; }
+
+/* ---------- 手牌区 + 按钮行：两行网格 ---------- */
+
+/* 选择放回位置时覆盖手牌区，其他状态隐藏。 */
 .place-bar {
   display: none;
   position: absolute;
@@ -2514,166 +2408,6 @@ details.rules .body code {
     line-height: 1.5;
   }
 
-  /* ---------- 说明条 #inspect（触摸端；桌面 .inspect 恒 display:none） ---------- */
-  #inspect {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    grid-template-rows: auto auto;
-    align-items: center;
-    column-gap: 8px;
-    position: absolute;
-    left: 8px;
-    right: 8px;
-    bottom: 8px;
-    height: 72px;
-    padding: 8px 10px;
-    border-radius: 12px;
-    border: 1px solid var(--line-2);
-    background: rgba(10, 8, 7, .94);
-    box-shadow: 0 12px 30px rgba(0, 0, 0, .55);
-    z-index: 30;
-    opacity: 0;
-    translate: 0 8px;
-    visibility: hidden;
-    pointer-events: none;
-    transition: opacity 160ms ease, translate 160ms ease;
-  }
-  #inspect.show {
-    opacity: 1;
-    translate: 0 0;
-    visibility: visible;
-    pointer-events: auto;
-  }
-  #inspect .i-name {
-    grid-column: 1;
-    grid-row: 1;
-    font-size: 16px;
-    font-weight: 900;
-    color: var(--gold-2);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  #inspect .i-text {
-    grid-column: 1;
-    grid-row: 2;
-    font-size: 13px;
-    line-height: 1.4;
-    color: var(--txt);
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-  #inspect .i-go {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-    align-self: center;
-    min-width: 88px;
-    height: 44px;
-    padding: 0 14px;
-    border-radius: 10px;
-    border: 1px solid var(--gold);
-    background: linear-gradient(180deg, var(--gold-2), var(--gold));
-    color: #241a06;
-    font: inherit;
-    font-size: 13.5px;
-    font-weight: 800;
-    cursor: pointer;
-  }
-  #inspect .i-go:disabled { opacity: .4; cursor: not-allowed; }
-  #inspect .i-close {
-    grid-column: 3;
-    grid-row: 1 / span 2;
-    align-self: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 10px;
-    border: 1px solid var(--line-2);
-    background: var(--panel-2);
-    color: var(--txt);
-    font: inherit;
-    font-size: 18px;
-    line-height: 1;
-    cursor: pointer;
-  }
-  #inspect .i-go:active:not(:disabled),
-  #inspect .i-close:active,
-  #inspect .i-target:active,
-  #inspect .i-cancel:active { scale: .95; }
-
-  /* 目标栏：说明条切成一行按钮（取消 + 每个可选对手） */
-  #inspect.targeting {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px;
-  }
-  #inspect.targeting .i-name,
-  #inspect.targeting .i-text,
-  #inspect.targeting .i-go,
-  #inspect.targeting .i-close { display: none; }
-  #inspect .i-cancel {
-    flex: 0 0 auto;
-    height: 44px;
-    min-width: 44px;
-    padding: 0 8px;
-    border-radius: 10px;
-    border: 1px solid var(--line-2);
-    background: transparent;
-    color: var(--dim);
-    font: inherit;
-    font-size: 13px;
-    cursor: pointer;
-  }
-  #inspect .i-target {
-    flex: 1 1 0;
-    /* 5 人局有 4 个目标：允许压到 0 再靠名字省略，宁可紧凑也别把目标栏撑出屏幕 */
-    min-width: 0;
-    height: 44px;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    padding: 0 5px;
-    border-radius: 10px;
-    border: 1px solid var(--line-2);
-    background: var(--panel-2);
-    color: var(--txt);
-    font: inherit;
-    cursor: pointer;
-    overflow: hidden;
-  }
-  #inspect .i-target .t-cat {
-    width: 24px;
-    height: 24px;
-    border-radius: 50%;
-    flex: none;
-    object-fit: cover;
-  }
-  #inspect .i-target .t-col {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    min-width: 0;
-    line-height: 1.15;
-  }
-  #inspect .i-target .t-name {
-    max-width: 100%;
-    font-size: 10.5px;
-    font-weight: 700;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  #inspect .i-target .t-count { font-size: 9px; color: var(--dim); }
-
-  /* 说明条/目标栏出现时，它本身就是操作提示：收起桌上那句状态，
-     同时收掉牌堆标签与抽牌提示，避免文字彼此压叠。 */
-  .stage.inspecting .prompt,
-  .stage.inspecting .pile .label,
-  .stage.inspecting .draw-cue { display: none; }
-
-  /* ---------- 手牌区 + 按钮行：两行网格 ---------- */
   .handzone {
     display: grid;
     grid-template-rows: calc(var(--card-h) + 56px) 48px;
@@ -2721,7 +2455,7 @@ details.rules .body code {
   .hand-count { display: none; }
   #btnHint { width: 44px; height: 44px; padding: 0; justify-content: center; }
   #btnHint > span { display: none; }
-  /* 不再用 160px 下限：窄屏按剩余空间撑满，文字在 ≤374 时缩成「结束回合」 */
+  /* 窄屏优先显示真实抽牌数量，隐藏装饰图标。 */
   #btnEnd { flex: 1 1 auto; min-width: 0; height: 44px; justify-content: center; }
 
   /* ---------- 其余细节 ---------- */
@@ -2757,9 +2491,7 @@ details.rules .body code {
 
 @media (max-width: 374px) {
   :root { --card-w: 70px; --card-h: 98px; }
-  /* 更窄的屏：结束回合按钮文案缩成「结束回合」（CSS 换字，不动 HTML 文本节点） */
-  #btnEnd > span { font-size: 0; }
-  #btnEnd > span::before { content: "结束回合"; font-size: 13px; }
+  #btnEnd .ic { display: none; }
 }
 
 /* 矮屏（Safari 工具栏展开后的可视高）：压缩牌堆与提示，避免互相压住 */
@@ -2775,31 +2507,13 @@ details.rules .body code {
   .prompt { max-height: 46px; padding: 5px 10px; font-size: 12.5px; }
 }
 
-/* 横屏手机：盖一层「请把手机竖过来」，挡住所有点击（只在触摸 + 矮横屏生效） */
-@media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
-  body::after {
-    content: "请把手机竖过来";
-    position: fixed;
-    inset: 0;
-    z-index: 1000;
-    display: grid;
-    place-items: center;
-    background: rgba(10, 8, 7, .96);
-    color: var(--gold-2);
-    font-size: 16px;
-    font-weight: 700;
-    letter-spacing: .08em;
-    pointer-events: auto;
-  }
-}
-
 /* 尊重「减少动态效果」的系统偏好 */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: .01ms !important;
     animation-delay: 0s !important;      /* 发牌错峰的延迟也一并清零 */
     animation-iteration-count: 1 !important;
-    transition-duration: .01ms !important;
+    transition-duration: 0s !important;
   }
   /* 牌堆光晕不做呼吸，保持常亮 */
   .pile-stack.can-draw::after { animation: none; opacity: .8; }

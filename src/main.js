@@ -8,7 +8,7 @@
 (function (root) {
   'use strict';
 
-  const { Engine, AI, View, SFX, CARDS, RNG } = root.BombCats;
+  const { Engine, AI, View, SFX, CARDS, RNG, Setup, TableControls } = root.BombCats;
 
   const $ = id => document.getElementById(id);
 
@@ -37,12 +37,18 @@
     awaitingTarget: false,
     busy: false,         // 动画播放中，锁定输入
     soundOn: true,
+    fastWatch: false,
     mode: 'local',       // 开局面板的选择：local | online
     online: null,        // 联机会话：{ conn, code, seat, token, state, moves, host }
     stats: { turns: 0, drawn: 0, played: 0, startAt: 0 }
   };
 
-  const delay = ms => new Promise(r => setTimeout(r, ms));
+  const reduced = root.matchMedia ? root.matchMedia('(prefers-reduced-motion: reduce)') : { matches:false };
+  function pace(ms) {
+    if (App.fastWatch && !App.online && App.G && !App.G.players[App.humanId].alive) return Math.max(32, ms / 5);
+    return reduced.matches ? Math.min(140, ms) : ms;
+  }
+  const delay = ms => new Promise(r => setTimeout(r, pace(ms)));
 
   /* ---------------- 状态源：单机读本地引擎，联机读服务器快照 ---------------- */
 
@@ -145,6 +151,7 @@
 
     // 结束回合按钮：轮到自己、不在动画中、没在瞄准目标时才能点
     const isMyTurn = state.current === myId && state.phase === 'playing';
+    document.querySelector('.table').classList.toggle('my-turn', isMyTurn);
     const onlineResponding = !!(App.online && App.online.respond && App.online.respond.pending);
     $('btnEnd').disabled = !isMyTurn || App.busy || !!state.pendingBomb || App.awaitingTarget ||
       !!state.pendingAction || onlineResponding;
@@ -154,11 +161,10 @@
     // 按钮与牌堆提示都必须改口，否则玩家会以为跳过没生效。
     const noDrawTurn = isMyTurn && state.pendingDraws === 0;
     const endLabel = $('btnEnd').querySelector('span');
-    if (endLabel) endLabel.textContent = noDrawTurn ? '结束回合' : '结束回合 · 抽牌';
-    $('btnEnd').title = noDrawTurn ? '本回合不抽牌，点击结束回合' : '结束回合并抽一张牌';
-
-    // 牌堆的可点状态（金色呼吸光晕 / cursor / title），判定与点牌堆、空格完全一致
-    View.setPileDrawable(canHumanDraw(), noDrawTurn ? '结束回合' : '点击抽牌');
+    const drawText = state.pendingDraws > 1 ? '抽 ' + state.pendingDraws + ' 张' : '抽牌';
+    if (endLabel) endLabel.textContent = noDrawTurn ? '结束回合' : '结束回合 · ' + drawText;
+    $('btnEnd').title = noDrawTurn ? '本回合不抽牌，点击结束回合' : '结束回合并抽 ' + Math.max(1, state.pendingDraws) + ' 张牌';
+    View.setPileDrawable(canHumanDraw(), noDrawTurn ? '结束回合' : '点击' + drawText);
 
     // 提示条
     if (state.phase === 'over') {
@@ -191,12 +197,11 @@
     } else if (state.current === myId) {
       const n = state.pendingDraws;
       // 触摸端没有键盘，「按空格」的提示只留给鼠标
-      const kb = (App.input === 'mouse' && (root.innerWidth || 0) > 620) ? '（或按空格）' : '';
       View.setPrompt(n === 0
-        ? '轮到你 · 本回合不抽牌（点牌堆结束回合）'
+        ? '轮到你 · 本回合不抽牌，可继续出牌'
         : n > 1
-          ? '轮到你 · 被攻击，本回合要抽 <b>' + n + '</b> 张（点击牌堆）'
-          : '轮到你 · 出牌后点击牌堆' + kb + '抽牌', false);
+          ? '轮到你 · 被攻击，结束时抽 <b>' + n + '</b> 张'
+          : '轮到你 · 可以先出牌，也可以直接抽牌', false);
     } else {
       View.setPrompt('<b>' + esc(state.players[state.current].name) + '</b> 的回合…', false);
     }
@@ -204,12 +209,13 @@
     // 联机的「待放回炸弹」是服务器直接推快照过来的，本地不会经过
     // handlePlacementIfNeeded；这里兜底挂上牌堆的放置监听器（内部会先清理，重复调用安全）。
     // 否则 1280px 桌面（放置条只在触摸 / 窄屏出现）点牌堆毫无反应，玩家会卡住。
-    if (state.pendingBomb && state.pendingBomb.player === myId) enableBombPlacement();
+    if (!App.busy && state.pendingBomb && state.pendingBomb.player === myId && !bombPlaceCleanup) enableBombPlacement();
 
     // 触摸端：说明条 / 目标栏 / 放置条跟着状态走（桌面端两者都不显示）
     refreshNopeBar();
     refreshPlaceBar();
     renderInspect();
+    TableControls.sync(state, myId, playable, !!App.online, App.fastWatch);
   }
 
   /* ---------------- 飞牌辅助 ---------------- */
@@ -259,12 +265,13 @@
    *   460+H 本次事件放行；最后 80ms 的落地收尾（去 .incoming + render）不阻塞回合
    */
   async function playHumanDraw(card, opts) {
+    const epoch = gameEpoch;
     const o = opts || {};
     const hold = o.hold == null ? DRAW_HOLD : o.hold;
     const isBomb = !!(card && CARDS[card.type] && CARDS[card.type].kind === 'bomb');
 
     App.lastDrawn = card || null;
-    App.newUid = card ? card.uid : null;
+    App.newUid = card && !isBomb ? card.uid : null;
 
     if (isBomb) {
       // 炸弹不入手：只播卡背和揭晓
@@ -275,6 +282,7 @@
       View.showDrawnCard(card, 1100);
       render();
       await delay(900);
+      if (epoch === gameEpoch) View.hideDrawnCard();
       return;
     }
 
@@ -288,9 +296,11 @@
     });
 
     await delay(200);
+    if (epoch !== gameEpoch) return;
     View.showDrawnCard(card, hold + 140);
 
     await delay(hold);
+    if (epoch !== gameEpoch) return;
     const target = handTarget(card.uid);
     const flight = View.flyCard(View.drawFlashCardRect(), target && target.rect, {
       face: 'front', card: card, size: 'face',
@@ -299,6 +309,7 @@
       ms: 340, lift: -24, easing: 'cubic-bezier(.25,.8,.3,1)'
     });
     flight.then(() => {
+      if (epoch !== gameEpoch) return;
       View.clearIncoming(card.uid);
       if (App.incomingUid === card.uid) App.incomingUid = null;
       render();                        // 让 handGeom 缓存与 DOM 重新对齐
@@ -320,6 +331,7 @@
 
   /** 真人出牌：从手牌位置飞向弃牌堆，元素立刻摘掉（不走 .leaving，避免和克隆重影） */
   async function playHumanPlay(e) {
+    const epoch = gameEpoch;
     const taken = View.takeHandCard(e.card.uid);
     const rot = (Math.random() * 8) - 4;
     const cw = taken && taken.el.offsetWidth ? taken.el.offsetWidth : 96;
@@ -329,6 +341,7 @@
       rotateFrom: taken ? taken.rot : 0, rotateTo: rot,
       ms: 380, arcAt: .4, lift: -18, easing: 'cubic-bezier(.3,.7,.2,1)'
     }).then(() => {
+      if (epoch !== gameEpoch) return;
       View.setDiscardTop(e.card, rot);
       View.discardLand();
     });
@@ -337,6 +350,7 @@
 
   /** AI 出牌：从对手头像位置起飞（与真人出牌同一条弧线） */
   async function playAIPlay(e) {
+    const epoch = gameEpoch;
     const rot = (Math.random() * 8) - 4;
     View.flyCard(opponentRect(e.player), discardRect(), {
       face: 'front', card: e.card,
@@ -344,6 +358,7 @@
       rotateFrom: 0, rotateTo: rot,
       ms: 420, arcAt: .4, lift: -18, easing: 'cubic-bezier(.3,.7,.2,1)'
     }).then(() => {
+      if (epoch !== gameEpoch) return;
       View.setDiscardTop(e.card, rot);
       View.discardLand();
     });
@@ -353,20 +368,22 @@
   /* ---------------- 事件处理：播放引擎返回的事件 ---------------- */
 
   async function playEvents(events) {
+    const epoch = gameEpoch;
     let humanDrawIndex = 0;
 
     for (let i = 0; i < events.length; i++) {
+      if (epoch !== gameEpoch) return;
       const e = events[i];
       switch (e.type) {
         case 'play':
           SFX.play();
           if (e.player === App.humanId) await playHumanPlay(e);
           else await playAIPlay(e);
-          // 跳过没有抽牌事件，不补一句反馈的话，桌面上就像什么都没发生
-          if (e.card && e.card.type === 'skip') {
-            View.floater('跳过', 'var(--gold)', { sub: '本回合不抽牌' });
-            await delay(160);
-          }
+          break;
+        case 'skip':
+          // 等否决链结束、效果真正生效后再反馈。
+          View.floater('跳过', 'var(--gold)', { sub: '本回合免抽 · 仍需结束回合' });
+          await delay(160);
           break;
         case 'draw': {
           SFX.draw();
@@ -502,7 +519,7 @@
 
   function hideNopeBar() {
     const bar = $('nopeBar');
-    if (bar) bar.classList.remove('show');
+    if (bar) { bar.inert = true; bar.classList.remove('show'); }
     stopNopeTick();
   }
 
@@ -531,8 +548,9 @@
     let show = false;
     if (pa) {
       if (App.online) show = !!(App.online.respond && App.online.respond.pending) && !App.busy;
-      else show = !!(App.G && Engine.pendingResponder(App.G) === App.humanId);
+      else show = !!((!App.busy || nopeAnswer) && App.G && Engine.pendingResponder(App.G) === App.humanId);
     }
+    $('btnNopePass').disabled = $('btnNope').disabled = !show || (!App.online && !nopeAnswer);
     bar.classList.toggle('show', show);
 
     if (!show) { stopNopeTick(); return; }
@@ -557,6 +575,7 @@
     }
 
     if (App.online) {
+      if (!nopeTick) Setup.closeExit();
       refreshNopeTimer();
       if (!nopeTick) nopeTick = setInterval(refreshNopeTimer, 500);
     } else {
@@ -652,6 +671,7 @@
 
   /** 统一执行一个动作并播动画 */
   async function runAction(fn) {
+    const epoch = gameEpoch;
     App.busy = true;
     let result;
     try {
@@ -678,12 +698,14 @@
     });
 
     await playEvents(result.events || []);
+    if (epoch !== gameEpoch) return { ok: false };
 
     // 打出的牌进入否决窗口：所有人的回应处理完，效果才真正结算。
     // 单机由这里驱动；联机的窗口在服务器，等 update 快照即可。
     let extra = {};
     if (!App.online && App.G && App.G.pendingAction) {
       extra = await resolvePendingResponses();
+      if (epoch !== gameEpoch) return { ok: false };
     }
 
     App.busy = false;
@@ -693,6 +715,7 @@
 
   /** 真人的一次出牌（联机：把动作发给服务器；单机：本地引擎结算） */
   async function humanPlayCard(uid) {
+    if (App.busy) return;
     if (App.online) {
       const moves = App.online.moves || { playable: [], needTarget: [] };
       const me = App.online.state && App.online.state.players[App.humanId];
@@ -745,7 +768,7 @@
 
   /** 点选对手作为目标 */
   async function humanPickTarget(targetId) {
-    if (!App.awaitingTarget || App.selectedUid == null) return;
+    if (App.busy || !App.awaitingTarget || App.selectedUid == null) return;
     const uid = App.selectedUid;
     App.awaitingTarget = false;
     if (App.online) {
@@ -826,32 +849,30 @@
   /**
    * 指针高度 → 炸弹插回位置。预览（marker / 文案）与最终放置共用这一个函数，
    * 保证「看到的位置」就是「放回的位置」。
-   * 12 槽是刻意的：牌堆 100px 高，按张数分格点不准；真正有意义的也是接下来要抽的十几张。
+   * 将整个高度映射到所有位置。厚牌堆可以用下拉列表精确选择。
    */
   function posFromEvent(ev) {
     const deckSize = curDeckSize();
     const ratio = ratioFromEvent(ev);
-    return Math.max(0, Math.min(deckSize, Math.round(ratio * Math.min(deckSize, 12))));
+    return Math.max(0, Math.min(deckSize, Math.round(ratio * deckSize)));
   }
 
   /** 若当前有待放回的炸弹且属于真人，等玩家点击牌堆；否则由 AI 处理 */
   async function handlePlacementIfNeeded() {
     const G = App.G;
-    if (!G.pendingBomb) return;
-
+    const epoch = gameEpoch;
+    if (!G || !G.pendingBomb) return;
     if (G.pendingBomb.player === App.humanId) {
       View.setPrompt(placePrompt(), true);
-      enableBombPlacement();
+      if (!bombPlaceCleanup) enableBombPlacement();
       return;
     }
 
-    // AI 自动放置
     const owner = G.pendingBomb.player;
     const pos = AI.chooseBombPosition(G, owner, App.difficulty);
     await delay(420);
-    const r = Engine.placeBomb(G, owner, pos);
-    if (r.ok) await playEvents(r.events);
-    await afterPlacement();
+    if (epoch !== gameEpoch || !G.pendingBomb) return;
+    await settlePlacement(G, owner, pos);
   }
 
   /** 让牌堆可点击，玩家选择炸弹放回的位置（带插入位置预览） */
@@ -869,6 +890,7 @@
 
     /** 悬停 / 触摸预览：横线画在指针高度，文案给出会插到第几张 */
     const onMove = (ev) => {
+      if (App.input === 'touch') return;
       if (!curState() || !curState().pendingBomb) return;
       const ratio = ratioFromEvent(ev);
       const pos = posFromEvent(ev);
@@ -878,7 +900,8 @@
     };
 
     const onLeave = () => {
-      View.hidePlaceMarker();
+      if (placePos == null) View.hidePlaceMarker();
+      else View.showPlaceMarker(placePos / Math.max(1, curDeckSize()), placePos, curDeckSize());
       View.setPrompt(placePrompt(), true);
     };
 
@@ -887,11 +910,7 @@
       if (App.input === 'touch') {
         // 触摸：点牌堆只把预览移到点击高度对应的档位，不提交（提交走放置条的确认按钮）
         if (!curState()) return;
-        placePos = pos;
-        const deck = curDeckSize();
-        const ratio = Math.max(0, Math.min(1, placePos / Math.max(1, Math.min(deck, 12))));
-        View.showPlaceMarker(ratio, placePos, deck);
-        refreshPlaceBar();
+        choosePosition(pos);
         return;
       }
       await commitPlacement(pos);
@@ -920,21 +939,25 @@
     refreshPlaceBar();                               // 放置条按当前状态立即出现（触摸 / 窄屏）
   }
 
-  /** 炸弹放回之后的收尾：判断是否需要恢复暂停的回合 */
-  async function afterPlacement() {
+  // 先完成引擎结算，播放时保持输入锁定。若下一张又是炸弹，回到放置步骤。
+  async function settlePlacement(G, owner, pos) {
     const epoch = gameEpoch;
-    const G = App.G;
-    render();
+    const r = Engine.placeBomb(G, owner, pos);
+    if (!r.ok) { render(); return; }
+    App.busy = true;
     if (G.turnEndPending) {
-      const owner = App.G.current;
-      const r = Engine.resumeAfterPlacement(G, owner);
-      if (r.ok) await playEvents(r.events);
-      if (epoch !== gameEpoch) return;   // 期间重开/换局：旧流程到此为止
+      const next = Engine.resumeAfterPlacement(G, owner);
+      if (next.ok) r.events.push(...next.events);
     }
-    render();
-    await checkGameOver();
+    try {
+      await playEvents(r.events);
+    } finally {
+      if (epoch === gameEpoch) { App.busy = false; render(); }
+    }
     if (epoch !== gameEpoch) return;
-    scheduleAIIfNeeded();
+    if (G.pendingBomb) { await handlePlacementIfNeeded(); return; }
+    await checkGameOver();
+    if (epoch === gameEpoch) scheduleAIIfNeeded();
   }
 
   /* ---------------- 触摸说明条 #inspect / 炸弹放回位置条 #placeBar ---------------- */
@@ -1062,6 +1085,7 @@
     }
 
     const show = !!mode;
+    el.inert = !show;
     el.classList.toggle('show', show);
     el.classList.toggle('targeting', mode === 'target');
     if (stage) stage.classList.toggle('inspecting', show);
@@ -1150,17 +1174,42 @@
   function placeBarWanted() {
     const state = curState();
     if (!state || !state.pendingBomb || state.pendingBomb.player !== App.humanId) return false;
-    return App.input === 'touch' || (root.innerWidth || 0) <= 620;
+    return !App.busy;  // 等抽牌和拆除结算完毕再接受选择，避免提前按下无效。
   }
 
   /** 隐藏放置条并清空选中档位（所有退出路径共用） */
   function hidePlaceBar() {
     placePos = null;
     const parts = placeBarParts();
-    if (parts) parts.bar.classList.remove('show');
+    if (parts) { parts.bar.inert = true; parts.bar.classList.remove('show'); }
   }
 
   /** 刷新放置条：显示/隐藏、档位 disabled、标题、确认按钮文案 */
+  function choosePosition(pos) {
+    if (!placeBarWanted() || !Number.isInteger(pos)) return;
+    const deck = curDeckSize();
+    if (pos < 0 || pos > deck) return;
+    placePos = pos;
+    View.showPlaceMarker(pos / Math.max(1, deck), pos, deck);
+    refreshPlaceBar();
+  }
+
+  function exactPositions(deck) {
+    const select = $('pbExact');
+    if (!select || !select.options) return;
+    select.hidden = deck <= 5;
+    if (select.hidden) return;
+    if (select.options.length !== deck + 2) {
+      const choices = [new Option('所有位置', '')];
+      choices[0].disabled = true;
+      for (let i = 0; i <= deck; i++) {
+        choices.push(new Option(i === deck ? '最底部' : '第 ' + (i + 1) + ' 张', String(i)));
+      }
+      select.replaceChildren(...choices);
+    }
+    select.value = placePos == null ? '' : String(placePos);
+  }
+
   function refreshPlaceBar() {
     const parts = placeBarParts();
     if (!parts) return;
@@ -1168,6 +1217,7 @@
     parts.bar.classList.toggle('show', on);
     if (!on) { placePos = null; return; }
     const deck = curDeckSize();
+    exactPositions(deck);
     parts.slots.forEach(btn => {
       const slot = parseInt(btn.dataset.slot, 10);
       let enabled;
@@ -1175,12 +1225,15 @@
       else if (slot >= 6) enabled = true;
       else enabled = slot <= deck;
       btn.disabled = !enabled;
-      btn.classList.toggle('on', placePos != null && slotToPos(slot, deck) === placePos);
+      const selected = !btn.disabled && placePos != null && slotToPos(slot, deck) === placePos;
+      btn.classList.toggle('on', selected);
+      btn.setAttribute('aria-pressed', String(selected));
     });
     if (parts.title) {
-      let t = '炸弹放回哪里？';
-      if (deck === 0) t += '牌堆已空，炸弹会放回原位';
-      else if (placePos != null) t += '（当前：' + View.placeMarkerText(placePos, deck) + '）';
+      const pending = curState().pendingBomb;
+      let t = pending.remaining ? '放回后你还要抽 ' + pending.remaining + ' 张' : '炸弹放回哪里？';
+      if (deck === 0) t = '牌堆已空，炸弹会放回原位';
+      else if (placePos != null && deck <= 5) t += '（' + View.placeMarkerText(placePos, deck) + '）';
       parts.title.textContent = t;
     }
     if (parts.ok) {
@@ -1195,18 +1248,14 @@
 
   /** 提交炸弹放置（鼠标点牌堆 / 放置条确认共用） */
   async function commitPlacement(pos) {
+    if (App.busy) return;
     clearBombPlacement();
     if (App.online) {
       App.busy = true;
       netSend({ t: 'act', act: 'place', pos: pos });
       return;
     }
-    const r = Engine.placeBomb(App.G, App.humanId, pos);
-    if (r.ok) {
-      View.floater('炸弹已放回', 'var(--red-2)');
-      await playEvents(r.events);
-    }
-    await afterPlacement();
+    await settlePlacement(App.G, App.humanId, pos);
   }
 
   /* ---------------- 手机端日志抽屉（桌面仍用右下角浮层面板） ---------------- */
@@ -1219,11 +1268,15 @@
     const mask = $('logMask');
     if (!panel || !mask) return;
     logDrawerOpen = true;
+    panel.inert = false;
+    $('btnLogDrawer').setAttribute('aria-expanded', 'true');
+    document.querySelector('.app').inert = true;
     panel.classList.remove('hidden');
     panel.classList.add('drawer', 'show');
     mask.classList.add('show');
     const btn = $('btnLogDrawer');
     if (btn) btn.classList.add('on');
+    $('btnLog').focus({preventScroll:true});
   }
 
   /** 关闭日志抽屉：滑出动画结束后再摘掉 drawer 类（否则会瞬间跳回桌面浮层样式） */
@@ -1231,6 +1284,10 @@
     const panel = $('logPanel');
     const mask = $('logMask');
     logDrawerOpen = false;
+    document.querySelector('.app').inert = !!document.querySelector('.modal-mask.show');
+    $('btnLogDrawer').setAttribute('aria-expanded', 'false');
+    if (panel) { panel.inert = true; panel.classList.add('hidden'); }
+    $('btnLogDrawer').focus({preventScroll:true});
     if (mask) mask.classList.remove('show');
     const btn = $('btnLogDrawer');
     if (btn) btn.classList.remove('on');
@@ -1251,6 +1308,13 @@
   /** 中止当前对局的 AI 计时器与在途驱动（打开重开面板 / 开新局时调用） */
   function stopGameLoop() {
     gameEpoch++;
+    View.hideDrawnCard();
+    Setup.closeExit();
+    $('floater').classList.remove('show');
+    TableControls.reset();
+    App.fastWatch = false;
+    if (logDrawerOpen || !$('logPanel').classList.contains('hidden')) closeLogDrawer();
+    clearBombPlacement();
     clearTimeout(aiTimer);
     aiTimer = null;
     cancelNopePrompt();
@@ -1264,7 +1328,7 @@
     const cur = G.players[G.current];
     if (!cur || !cur.isAI) return;
     clearTimeout(aiTimer);
-    aiTimer = setTimeout(driveAI, 620);
+    aiTimer = setTimeout(driveAI, pace(620));
   }
 
   async function driveAI() {
@@ -1279,12 +1343,7 @@
 
     // 1) 待放回的炸弹（属于当前 AI；真人路径在 handlePlacementIfNeeded 里等点击）
     if (G.pendingBomb) {
-      const owner = G.pendingBomb.player;
-      if (owner === App.humanId) return;
-      const pos = AI.chooseBombPosition(G, owner, App.difficulty);
-      const r = Engine.placeBomb(G, owner, pos);
-      if (r.ok) await playEvents(r.events);
-      await afterPlacement();
+      await handlePlacementIfNeeded();
       return;
     }
 
@@ -1375,21 +1434,25 @@
   function showResultPanel(win, winnerName, turns) {
     if (win) {
       SFX.win(); buzz([40, 60, 40, 60, 100]);
+      const epoch = gameEpoch;
       // 三连金屑：中央先炸，两翼随后补上（单发粒子偏单薄）
       const GOLD = ['#f3d79a', '#d9b061', '#fff0d0', '#ffd39b'];
       View.burst(window.innerWidth / 2, window.innerHeight / 2 - 60, 60, GOLD);
-      setTimeout(() => View.burst(window.innerWidth * 0.24, window.innerHeight * 0.32, 34, GOLD), 200);
-      setTimeout(() => View.burst(window.innerWidth * 0.76, window.innerHeight * 0.32, 34, GOLD), 380);
+      setTimeout(() => epoch === gameEpoch && View.burst(window.innerWidth * 0.24, window.innerHeight * 0.32, 34, GOLD), 200);
+      setTimeout(() => epoch === gameEpoch && View.burst(window.innerWidth * 0.76, window.innerHeight * 0.32, 34, GOLD), 380);
     } else { SFX.lose(); buzz(120); }
 
     // 胜利用庆祝插画，失败用出局插画（单文件版会走内联数据）
-    const art = $('resultArt');
-    if (art) {
-      const map = root.__ASSETS;
-      const path = win ? 'assets/art/win.webp' : 'assets/art/lose.webp';
-      art.src = (map && map[path]) || path;
-      art.alt = win ? '胜利' : '失败';
-    }
+    const art = new Image();
+    art.id = 'resultArt';
+    art.className = 'result-art';
+    art.decoding = 'async';
+    $('resultPicture').replaceChildren(art);
+    art.onerror = () => { art.hidden = true; };
+    const map = root.__ASSETS;
+    const path = win ? 'assets/art/win.webp' : 'assets/art/lose.webp';
+    art.src = (map && map[path]) || path;
+    art.alt = win ? '胜利' : '失败';
     const title = $('resultTitle');
     title.textContent = win ? '你是最后的赢家！' : winnerName + ' 获胜';
     title.className = 'result-title ' + (win ? 'win' : 'lose');
@@ -1397,9 +1460,11 @@
       ? '你把所有对手都送进了猫窝。'
       : '再来一局，这次记得盯着牌堆。';
 
-    const elapsed = Math.max(1, Math.round((Date.now() - App.stats.startAt) / 1000));
-    $('statTurns').textContent = turns;
-    $('statPlayed').textContent = App.stats.played;
+    const serverStats = App.online?.state?.stats;
+    const elapsedMs = serverStats ? serverStats.elapsed : Date.now() - App.stats.startAt;
+    const elapsed = Math.max(1, Math.round(elapsedMs / 1000));
+    $('statTurns').textContent = turns + 1;
+    $('statPlayed').textContent = serverStats ? serverStats.played : App.stats.played;
     $('statTime').textContent = elapsed + 's';
 
     View.showModal('modalResult');
@@ -1410,7 +1475,9 @@
     if (!G || G.phase !== 'over' || overShown) return;
     overShown = true;
 
-    await delay(500);
+    const epoch = gameEpoch;
+    if (!reduced.matches) await delay(500);
+    if (epoch !== gameEpoch || G !== App.G) return;
     const win = G.winner === App.humanId;
     const winnerName = G.players[G.winner] ? G.players[G.winner].name : '？';
     showResultPanel(win, winnerName, G.turn);
@@ -1428,40 +1495,13 @@
     return out;
   }
 
-  function buildNameInputs(count) {
-    const wrap = $('names');
-    wrap.innerHTML = '';
-    const defaults = ['你', 'AI 阿猫', 'AI 二狗', 'AI 三花', 'AI 四喜'];
-    for (let i = 0; i < count; i++) {
-      const row = document.createElement('div');
-      row.className = 'name-row';
-
-      const seat = document.createElement('span');
-      seat.className = 'seat';
-      seat.textContent = i + 1;
-
-      const inp = document.createElement('input');
-      inp.id = 'name' + i;
-      inp.type = 'text';
-      inp.maxLength = 10;
-      inp.value = i === 0 ? defaults[0] : defaults[i];
-      inp.placeholder = '玩家 ' + (i + 1);
-      inp.readOnly = i === 0;         // 0 号位固定是真人「你」
-
-      const tag = document.createElement('span');
-      tag.className = 'tag';
-      tag.textContent = i === 0 ? '你' : 'AI';
-
-      row.append(seat, inp, tag);
-      wrap.appendChild(row);
-    }
-  }
-
   function startGame() {
+    if (App.online) return;
     const count = parseInt($('setupPlayers').dataset.value || '4', 10);
     const names = readNames(count);
 
     stopGameLoop();             // 旧对局的 AI 计时器 / 在途驱动全部作废
+    Setup.exitButton(false);
     App.humanId = 0;
     App.selectedUid = null;
     App.selectedAt = 0;
@@ -1480,8 +1520,9 @@
     // 用时间戳作种子，方便复盘时在控制台复现
     const seed = Date.now() >>> 0;
     const rng = RNG.seeded(seed);
-    console.log('[炸弹猫] 本局随机种子：', seed, '（引擎需要时可用 RNG.seeded(seed) 复现）');
+    console.info('[炸弹猫] 规则 v' + Engine.RULES_VERSION, '本局随机种子', seed);
 
+    preloadResults();
     App.G = Engine.createGame({
       playerCount: count,
       names,
@@ -1508,9 +1549,8 @@
       App.input = isTouch ? 'touch' : 'mouse';
       const appEl = document.querySelector('.app');
       if (appEl) appEl.classList.toggle('touch-input', isTouch);
-      // 音频必须在手势调用栈里解锁（见 audio.js 的 unlock 注释）；
-      // 重复调用是廉价的（ctx 已 running 时只是一次状态读取）
-      SFX.unlockAudio();
+      // 菜单、规则和昵称输入不需要音频。开局时做首次解锁，对局中重试被挂起的音频。
+      if (!$('modalSetup').classList.contains('show')) root.BombCats.unlockAudio?.();
     }, true);
 
     // 手牌点击：出牌 或 选中需要目标的牌
@@ -1563,10 +1603,10 @@
        只在 App.input === 'touch' 时生效；鼠标路径完全不进这里（与改动前逐行等价）。 */
     let touchStart = null;   // 本次按下的候选牌（pointercancel 时清掉）
     $('hand').addEventListener('pointerdown', ev => {
-      if (App.input !== 'touch') return;
+      if (App.input !== 'touch' || ev.isPrimary === false || App.busy) return;
       const cardEl = View.handCardAt(ev.clientX, ev.clientY);
       if (!cardEl) return;
-      touchStart = { uid: parseInt(cardEl.dataset.uid, 10) };
+      touchStart = { pointer: ev.pointerId, epoch: gameEpoch };
       setHoveredCard(cardEl);                 // 按下就先抬起被盖住的那张
       const handEl = $('hand');
       if (typeof handEl.setPointerCapture === 'function' && ev.pointerId != null) {
@@ -1576,8 +1616,9 @@
 
     $('hand').addEventListener('pointerup', ev => {
       if (App.input !== 'touch') return;
-      if (!touchStart) return;
+      if (!touchStart || touchStart.pointer !== ev.pointerId || touchStart.epoch !== gameEpoch) return;
       touchStart = null;
+      setHoveredCard(null);
 
       const rect = $('hand').getBoundingClientRect();
       const inZone = ev.clientX >= rect.left && ev.clientX <= rect.right &&
@@ -1591,14 +1632,16 @@
       const uid = parseInt(cardEl.dataset.uid, 10);
 
       const state = curState();
-      if (!state || state.phase !== 'playing' || state.current !== App.humanId || App.busy) return;
+      if (!state || state.phase !== 'playing' || state.current !== App.humanId ||
+          state.pendingBomb || state.pendingAction || App.busy) return;
+      discardInspect = null;
 
       if (App.selectedUid === uid) {
         // 再点一次 = 确认出牌；距上次选中不足 200ms 的连点不算（防误触双击）。
         // 曾经是 300ms：自然的两连击常落在 200~300ms 区间，第二击被吞掉，
         // 手感就是「点了没反应」，所以压到 200ms。
         if (Date.now() - App.selectedAt < 200) return;
-        if (cardEl.classList.contains('playable')) humanPlayCard(uid);
+        if (!App.awaitingTarget && cardEl.classList.contains('playable')) humanPlayCard(uid);
         return;
       }
       // 换选另一张：只选中，不出牌
@@ -1606,22 +1649,15 @@
       App.selectedAt = Date.now();
       // 需要目标的牌：选中即进入选目标（对手区高亮 + 说明条切目标栏），
       // 省掉「先选中 → 再点『选目标』」的中间一步；取消走目标栏的「取消」按钮
-      let needTarget;
-      if (App.online) {
-        needTarget = (App.online.moves.needTarget || []).some(m => m.cardUid === uid) &&
-                     cardEl.classList.contains('playable');
-      } else {
-        const picked = state.players[App.humanId].hand.find(c => c.uid === uid);
-        needTarget = !!(picked &&
-          CARDS[picked.type].need === 'player' &&
-          cardEl.classList.contains('playable'));
-      }
+      const picked = state.players[App.humanId].hand.find(c => c.uid === uid);
+      const needTarget = !!(picked && CARDS[picked.type].need === 'player' &&
+        cardEl.classList.contains('playable'));
       App.awaitingTarget = needTarget;
       render();
     });
 
-    $('hand').addEventListener('pointercancel', () => {
-      if (App.input !== 'touch') return;
+    $('hand').addEventListener('pointercancel', ev => {
+      if (!touchStart || ev.pointerId !== touchStart.pointer) return;
       touchStart = null;
       setHoveredCard(null);
     });
@@ -1634,7 +1670,7 @@
     // 对手点击：作为目标
     $('opponents').addEventListener('click', ev => {
       const node = ev.target.closest('.opponent');
-      if (!node) return;
+      if (!node || !node.classList.contains('targetable') || App.busy) return;
       if (!App.awaitingTarget) return;
       humanPickTarget(parseInt(node.dataset.pid, 10));
     });
@@ -1668,99 +1704,64 @@
       });
     }
 
-    // 提示按钮：显示当前建议
+    // 引擎只提供当前座位可知的信息。可用牌按实体数计，同名牌也分别计入。
     $('btnHint').addEventListener('click', () => {
-      if (App.online) {
-        // 联机看不到牌堆内容（隐藏信息在服务器），只报可出牌数
-        const moves = App.online.moves || { playable: [], needTarget: [] };
-        const n = moves.playable.length + moves.needTarget.length;
-        View.floater('可出 ' + n + ' 张牌', 'var(--gold)', { info: true });
-        return;
-      }
-      const G = App.G;
-      if (!G) return;
-      if (G.current !== App.humanId) { View.floater('还没轮到你', 'var(--faint)', { info: true }); return; }
-      const risk = AI.bombRisk(G, App.humanId);
-      const lm = Engine.legalMoves(G, App.humanId);
-      const n = lm.playable.length + lm.needTarget.length;
-      View.floater(
-        '抽到炸弹概率约 ' + Math.round(risk * 100) + '% · 可出 ' + n + ' 张牌',
-        risk > 0.35 ? 'var(--red-2)' : 'var(--gold)',
-        { info: true }
-      );
+      const s = curState();
+      if (!s || s.phase !== 'playing') return;
+      if (s.current !== App.humanId) { View.floater('还没轮到你', 'var(--faint)', {info:true}); return; }
+      if (s.pendingBomb) { View.floater('请先选好炸弹的位置', 'var(--gold)', {info:true}); return; }
+      const lm = curMoves();
+      const types = new Set(lm.playable.concat(lm.needTarget).map(m => m.type));
+      const n = s.players[App.humanId].hand.filter(c => types.has(c.type)).length;
+      const info = s.nextDraw || {kind:'unknown'};
+      const message = info.kind === 'protected' ? '首抽安全' :
+        info.kind === 'known' ? (info.risk ? '下一张是炸弹' : '已知下一张安全') :
+        info.kind === 'estimate' ? '炸弹占余牌约 ' + Math.round(info.risk * 100) + '%' : '下一张未知';
+      View.floater(message + ' · 可出 ' + n + ' 张牌',
+        info.risk > 0.35 ? 'var(--red-2)' : 'var(--gold)', {info:true});
     });
 
-    // 重开：打开设置面板即视为放弃当前对局，先停掉后台 AI，别让它在面板后面继续打
-    $('btnRestart').addEventListener('click', () => {
-      stopGameLoop();
-      if (App.online) { leaveOnline(); applySetupMode('local'); }
+    // 重开时收起上一次的子面板，保留上一次设置。
+    function returnToSetup() {
+      if (App.online) leaveOnline(true);
+      else stopGameLoop();
+      applySetupMode('local');
+      $('customGame').open = false;
+      $('boxScroll').scrollTop = 0;
       View.hideModal('modalResult');
       View.showModal('modalSetup');
-    });
-    $('btnAgain').addEventListener('click', () => {
-      stopGameLoop();
-      if (App.online) { leaveOnline(); applySetupMode('local'); }
-      View.hideModal('modalResult');
-      View.showModal('modalSetup');
-    });
+    }
+    function requestExit() {
+      const s = curState();
+      const lobby = (App.online?.lobby?.players?.length || 0) > 1;
+      if (lobby || (s?.phase === 'playing' && (App.online || s.players[App.humanId]?.alive))) {
+        Setup.askExit(!!App.online, lobby);
+      } else returnToSetup();
+    }
+    $('btnRestart').addEventListener('click', requestExit);
+    $('btnAgain').addEventListener('click', returnToSetup);
 
-    // 开局设置：人数
-    $('setupPlayers').addEventListener('click', ev => {
-      const b = ev.target.closest('button');
-      if (!b) return;
-      $('setupPlayers').querySelectorAll('button').forEach(x => x.classList.remove('on'));
-      b.classList.add('on');
-      $('setupPlayers').dataset.value = b.dataset.v;
-      buildNameInputs(parseInt(b.dataset.v, 10));
-    });
-
-    // 开局设置：难度
-    const DIFF_HINTS = {
-      easy: 'AI 比较莽，攥着「跳过」也照抽不误，适合放松玩。',
-      normal: '偶尔看牌、偶尔躲避，但经常判断失误，大致势均力敌。',
-      hard: '会抢你的牌，没拆除时才躲，还会把拆掉的炸弹塞进牌堆最深处。'
-    };
-    $('setupDiff').addEventListener('click', ev => {
-      const b = ev.target.closest('button');
-      if (!b) return;
-      $('setupDiff').querySelectorAll('button').forEach(x => x.classList.remove('on'));
-      b.classList.add('on');
-      App.difficulty = b.dataset.v;
-      const hint = $('diffHint');
-      if (hint) hint.textContent = DIFF_HINTS[App.difficulty] || '';
-    });
-
-    // 对局模式：单机 / 联机
-    $('setupMode').addEventListener('click', ev => {
-      const b = ev.target.closest('button');
-      if (!b) return;
-      const mode = b.dataset.v;
-      if (mode === 'local' && App.online) leaveOnline();   // 从联机切回单机 = 退出房间
-      applySetupMode(mode);
-    });
-
-    // 联机：创建房间 / 加入房间
-    $('btnCreateRoom').addEventListener('click', () => {
-      const name = ($('netName').value || '').trim().slice(0, 10) || '玩家';
-      netEnsure(() => netSend({ t: 'create', name: name }));
-    });
-    $('btnJoinRoom').addEventListener('click', () => {
-      const code = ($('netCode').value || '').trim().toUpperCase();
-      if (code.length !== 4) { View.floater('先输入 4 位房间码', 'var(--red-2)', { info: true }); return; }
-      const name = ($('netName').value || '').trim().slice(0, 10) || '玩家';
-      netEnsure(() => netSend({ t: 'join', code: code, name: name }));
-    });
-    $('netCode').addEventListener('keydown', ev => {
-      if (ev.key === 'Enter') { ev.preventDefault(); $('btnJoinRoom').click(); }
-    });
-
-    // 开始（单机直接开；联机 = 房主发 start，其余人按钮本来就是禁用的）
-    $('btnStart').addEventListener('click', () => {
-      if (App.mode === 'online') {
-        if (App.online && App.online.host) netSend({ t: 'start' });
-        return;
+    Setup.bind({
+      exit: returnToSetup,
+      change(mode) {
+        if (mode === 'local' && App.online) { requestExit(); return; }
+        applySetupMode(mode);
+      },
+      difficulty(value) { App.difficulty = value; },
+      connect(request) {
+        if (request.t === 'join') root.BombCats.unlockAudio?.();
+        netEnsure(request);
+      },
+      start() {
+        root.BombCats.unlockAudio?.();
+        if (App.mode === 'local') { startGame(); return; }
+        const session = App.online;
+        if (!session || !session.host || !session.lobby || session.starting || $('btnStart').disabled) return;
+        if (netSend({ t: 'start' })) {
+          session.starting = true;
+          applySetupMode('online');
+        } else Setup.hint('正在重连，稍后再试。', true);
       }
-      startGame();
     });
 
     // 音效开关
@@ -1770,37 +1771,27 @@
       // 图标现在是 sprite 引用，切换的是 <use> 的 href
       const use = $('btnSound').querySelector('use');
       if (use) use.setAttribute('href', App.soundOn ? '#ic-sound-on' : '#ic-sound-off');
+      $('btnSound').setAttribute('aria-pressed', String(App.soundOn));
       $('btnSound').title = App.soundOn ? '关闭音效' : '开启音效';
       if (App.soundOn) SFX.click();
     });
 
-    // 日志面板开关
-    $('btnLog').addEventListener('click', () => {
-      if (logDrawerOpen) { closeLogDrawer(); return; }
-      View.el.logPanel.classList.add('hidden');
-      $('btnLogDrawer').classList.remove('on');
-    });
-    $('btnLogToggle').addEventListener('click', () => {
-      View.el.logPanel.classList.remove('hidden');
-      $('btnLogToggle').style.display = 'none';
-      $('btnLogDrawer').classList.add('on');
-    });
-
-    // 顶栏日志按钮：窄屏打开抽屉，桌面直接切换右下角浮层面板
-    $('btnLogDrawer').addEventListener('click', () => {
-      const narrow = root.matchMedia && root.matchMedia('(max-width: 620px)').matches;
-      if (narrow) {
-        if (logDrawerOpen) closeLogDrawer();
-        else openLogDrawer();
-        return;
-      }
+    $('btnLog').addEventListener('click', closeLogDrawer);
+    function toggleLog() {
       const panel = View.el.logPanel;
-      const nowHidden = panel.classList.toggle('hidden');
-      $('btnLogDrawer').classList.toggle('on', !nowHidden);
-    });
-    $('logMask').addEventListener('click', () => {
-      if (logDrawerOpen) closeLogDrawer();
-    });
+      if (logDrawerOpen || !panel.classList.contains('hidden')) { closeLogDrawer(); return; }
+      if (root.matchMedia('(max-width: 620px),(max-height: 540px)').matches) openLogDrawer();
+      else {
+        panel.classList.remove('hidden');
+        panel.inert = false;
+        $('btnLogDrawer').classList.add('on');
+        $('btnLogDrawer').setAttribute('aria-expanded', 'true');
+        $('btnLog').focus({preventScroll:true});
+      }
+    }
+    $('btnLogToggle').addEventListener('click', toggleLog);
+    $('btnLogDrawer').addEventListener('click', toggleLog);
+    $('logMask').addEventListener('click', closeLogDrawer);
 
     /* ---------- 说明条（触摸端） ---------- */
     const inspect = $('inspect');
@@ -1829,6 +1820,16 @@
       }
     }
 
+    // WebKit 在普通桌面区域轻触时只派发 pointerup。这里仅处理空白区域，
+    // 有操作的目标仍交给 click，以便关闭说明时能拦住同一次抽牌。
+    document.addEventListener('pointerup', ev => {
+      if (App.input !== 'touch' || ev.isPrimary === false || touchStart) return;
+      const bar = $('inspect');
+      if (!bar || !bar.classList.contains('show')) return;
+      if (ev.target.closest('#hand, #inspect, #discardTop, .opponent.targetable, button, .pile-stack, [role="button"]')) return;
+      closeInspect();
+    }, true);
+
     // 点说明条外面：关闭并吃掉这一次点击（避免顺手点到牌堆抽了牌）
     document.addEventListener('click', ev => {
       if (App.input !== 'touch') return;
@@ -1836,7 +1837,9 @@
       if (!el || !el.classList.contains('show')) return;
       const t = ev.target;
       if (t && el.contains && el.contains(t)) return;
-      if (t && t.closest && t.closest('#btnEnd')) return;
+      // 松手已完成选牌，浏览器还会发一次 click，通常落在持有捕获的 #hand 上。
+      // 目标和操作栏有自己的监听器。点其它空白区域才收起说明。
+      if (t && t.closest && t.closest('#hand, button, .opponent.targetable, #discardTop')) return;
       closeInspect();
       if (ev.stopPropagation) ev.stopPropagation();
       if (ev.preventDefault) ev.preventDefault();
@@ -1869,13 +1872,12 @@
           if (btn.disabled) return;
           const slot = parseInt(btn.dataset.slot, 10);
           const deck = curDeckSize();
-          placePos = slotToPos(slot, deck);
-          const ratio = slot >= 6
-            ? 1
-            : Math.max(0, Math.min(1, placePos / Math.max(1, Math.min(deck, 12))));
-          View.showPlaceMarker(ratio, placePos, deck);
-          refreshPlaceBar();
+          choosePosition(slotToPos(slot, deck));
         });
+      });
+      const exact = $('pbExact');
+      if (exact) exact.addEventListener('change', () => {
+        if (!exact.hidden && exact.value !== '') choosePosition(Number(exact.value));
       });
       if (placeParts.ok) {
         placeParts.ok.addEventListener('click', () => {
@@ -1888,26 +1890,19 @@
     }
 
     // 键盘快捷键
-    document.addEventListener('keydown', ev => {
-      if (ev.key === 'Escape') {
-        if (logDrawerOpen) closeLogDrawer();
-        discardInspect = null;
-        App.selectedUid = null;
-        App.awaitingTarget = false;
+    TableControls.bind({
+      drawerOpen: () => logDrawerOpen, closeLog: closeLogDrawer,
+      cancel: closeInspect, aiming: () => App.awaitingTarget,
+      play: humanPlayCard, end: humanEndTurn,
+      bookPlay(uid) {
+        if (!App.busy && View.handCardEl(uid)?.classList.contains('playable')) humanPlayCard(uid);
+      },
+      speed() {
+        if (App.online || !App.G || App.G.players[App.humanId].alive) return;
+        App.fastWatch = !App.fastWatch;
         render();
-      }
-      if (ev.key === ' ' || ev.key === 'Enter') {
-        if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-        // 焦点在按钮/输入控件上时交给控件自身的键盘行为：
-        // 否则回车点「提示」的同时也会把回合结束掉，结束按钮还会被触发两次
-        const tag = (document.activeElement && document.activeElement.tagName) || '';
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
-        const btn = $('btnEnd');
-        if (!btn.disabled) {
-          ev.preventDefault();
-          humanEndTurn();
-        }
-      }
+      },
+      restart: returnToSetup
     });
   }
 
@@ -1946,44 +1941,43 @@
     try { sessionStorage.removeItem(NET_STORE_KEY); } catch (e) { /* 忽略 */ }
   }
 
-  /** 建立连接（已连上就复用），连接就绪后执行 action（发 create / join） */
-  function netEnsure(action) {
-    if (App.online) {
-      const ready = App.online.conn && App.online.conn.ws && App.online.conn.ws.readyState === 1;
-      if (ready) action();
-      else App.online.pendingOpen.push(action);
-      return;
-    }
+  /** 首次入房有总超时。成功后才按房间协议重连，避免重复创建房间。 */
+  function netEnsure(request) {
+    if (App.online || !Setup.rooms) return;
     const wsUrl = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host;
-    App.online = {
-      conn: new root.BombCats.NetConnection(wsUrl, {
-        onOpen: netOnOpen,
-        onMsg: onNetMsg,
-        onClose: (willRetry) => {
-          // 对局中掉线才提示；等待室掉线静默重连
-          if (willRetry && App.online && App.online.state) {
-            View.floater('连接断开，正在重连…', 'var(--red-2)', { info: true });
-          }
-        },
-        onDown: (reason) => netFail(reason || '连接已断开')
-      }),
-      code: null, seat: null, token: null, name: '',
-      state: null, moves: null, host: false,
-      respond: null,          // 服务器打开的否决回应窗口 { pending, deadline, seq }
-      msgSeq: 0,              // 本次连接的收包序号，用来判断回应窗口是否已被新快照作废
-      pendingOpen: [action]
+    const session = App.online = {
+      conn: null, code: null, seat: null, token: null, name: request.name || '',
+      state: null, moves: null, host: false, lobby: null, starting: false,
+      respond: null, msgSeq: 0, reconnecting: false
     };
-  }
-
-  /** 连接建立：先执行排队动作（创建/加入）；没有排队动作且持有座位凭据 → 重连 */
-  function netOnOpen() {
-    if (!App.online) return;
-    if (App.online.pendingOpen.length) {
-      const act = App.online.pendingOpen.shift();
-      act();
-    } else if (App.online.code != null) {
-      netSend({ t: 'rejoin', code: App.online.code, seat: App.online.seat, token: App.online.token });
-    }
+    session.timer = setTimeout(() => {
+      if (App.online === session && !session.code) netFail('未能连上房间。请重试，或返回单机。');
+    }, 4000);
+    applySetupMode('online');
+    session.conn = new root.BombCats.NetConnection(wsUrl, {
+      onOpen() {
+        if (App.online !== session) return;
+        const msg = session.code ?
+          { t: 'rejoin', code: session.code, seat: session.seat, token: session.token } : request;
+        if (!netSend(msg)) netFail('房间连接中断，请重试。');
+      },
+      onMsg(msg) {
+        if (App.online === session) onNetMsg(msg);
+      },
+      onClose() {
+        if (App.online !== session) return;
+        if (!session.code) { netFail('连不上房间，请重试或返回单机。'); return; }
+        session.reconnecting = true;
+        session.starting = false;
+        if (session.state) {
+          App.busy = true;
+          View.floater('连接断开，正在重连…', 'var(--red-2)', { info: true });
+        } else applySetupMode('online');
+      },
+      onDown(reason) {
+        if (App.online === session) netFail(reason || '连接已断开');
+      }
+    });
   }
 
   function onNetMsg(msg) {
@@ -1994,6 +1988,8 @@
       case 'joined':
       case 'rejoined':
         if (!App.online) return;
+        clearTimeout(App.online.timer);
+        App.online.reconnecting = false;
         App.online.code = msg.code;
         App.online.seat = msg.seat;
         App.online.token = msg.token;
@@ -2004,7 +2000,8 @@
       case 'lobby':
         if (!App.online) return;
         App.online.host = (msg.host === App.online.seat);
-        renderLobby(msg);
+        App.online.lobby = msg;
+        applySetupMode('online');
         break;
       case 'started':
         if (!App.online) return;
@@ -2020,7 +2017,12 @@
         if (!App.busy) render();
         break;
       case 'err':
-        if (msg.fatal) { netFail(msg.msg); return; }
+        if (msg.fatal || !App.online || !App.online.code) { netFail(msg.msg || '未能加入房间。'); return; }
+        if (!App.online.state) {
+          App.online.starting = false;
+          applySetupMode('online', msg.msg || '暂时不能开始。');
+          return;
+        }
         App.busy = false;
         View.floater(msg.msg || '操作无效', 'var(--red-2)', { info: true });
         render();
@@ -2059,7 +2061,9 @@
   }
 
   async function drainNetQueue() {
-    while (netQueue.length && App.online) {
+    const session = App.online;
+    const currentGame = gameEpoch;
+    while (netQueue.length && App.online === session) {
       const m = netQueue.shift();
       // 新快照意味着上一轮回应已经结束；旧的回应条不能跨回合残留。
       // 但服务器是先广播 update 再私发 respond，update 可能在动画期间排队：
@@ -2072,19 +2076,23 @@
       App.online.state = m.state;
       App.online.moves = m.moves;
       // 统计本人出牌数（离线在 runAction 里数，联机从事件流里数；否决也算一张）
-      (m.events || []).forEach(e => {
+      if (m.state.stats) App.stats.played = m.state.stats.played;
+      else (m.events || []).forEach(e => {
         if ((e.type === 'play' || e.type === 'nope') && e.player === App.humanId) App.stats.played++;
       });
       App.busy = true;
       await playEvents(m.events || []);
-      App.busy = false;
+      if (App.online !== session || currentGame !== gameEpoch) return;
+      App.busy = session.reconnecting || false;
       render();
     }
     netDraining = false;
     const s = App.online && App.online.state;
     if (s && s.phase === 'over' && !overShown) {
       overShown = true;
-      await delay(400);
+      const epoch = gameEpoch;
+      if (!reduced.matches) await delay(400);
+      if (epoch !== gameEpoch || !App.online) return;
       showResultPanel(s.winner === App.humanId,
         s.players[s.winner] ? s.players[s.winner].name : '？', s.turn);
     }
@@ -2092,6 +2100,13 @@
 
   /** 收到 started：用快照接管界面（座位号就是 humanId，全部现有交互直接复用） */
   function enterOnlineGame(state, moves) {
+    stopGameLoop();
+    preloadResults();
+    netQueue = [];
+    netDraining = false;
+    Setup.exitButton(true);
+    App.online.lobby = null;
+    App.online.starting = false;
     App.humanId = state.you != null ? state.you : App.online.seat;
     App.online.state = state;
     App.online.moves = moves;
@@ -2104,7 +2119,7 @@
     App.lastDrawn = null;
     App.awaitingTarget = false;
     App.busy = false;
-    App.stats = { turns: 0, drawn: 0, played: 0, startAt: Date.now() };
+    App.stats = { turns: 0, drawn: 0, played: state.stats?.played || 0, startAt: Date.now() - (state.stats?.elapsed || 0) };
     overShown = false;
     discardInspect = null;
     hidePlaceBar();
@@ -2117,7 +2132,12 @@
   }
 
   /** 彻底退出联机：断连接、清凭据、清本地状态 */
-  function leaveOnline() {
+  function leaveOnline(notify) {
+    stopGameLoop();
+    if (App.online) {
+      clearTimeout(App.online.timer);
+      if (notify && App.online.code) netSend({ t: 'leave' });
+    }
     netClearSession();
     cancelNopePrompt();
     if (App.online && App.online.conn) App.online.conn.close();
@@ -2133,66 +2153,15 @@
   /** 联机失败 / 房间解散：回到开局面板并给出原因 */
   function netFail(reason) {
     leaveOnline();
+    View.hideModal('modalResult');
+    applySetupMode('online', reason);
     View.showModal('modalSetup');
-    applySetupMode('local');
-    View.floater(reason, 'var(--red-2)', { info: true });
   }
 
-  /** 等待室渲染：房间码、玩家列表、开始按钮（只有房主能点） */
-  function renderLobby(lobby) {
-    $('lobbyCode').textContent = lobby.code;
-    const wrap = $('lobbyPlayers');
-    wrap.innerHTML = '';
-    lobby.players.forEach(p => {
-      const chip = document.createElement('span');
-      chip.className = 'lobby-chip' + (p.connected ? '' : ' off');
-      const nm = document.createElement('b');
-      nm.textContent = p.name;
-      chip.appendChild(nm);
-      if (p.seat === lobby.host) {
-        const tag = document.createElement('span');
-        tag.className = 'host-tag';
-        tag.textContent = '房主';
-        chip.appendChild(tag);
-      }
-      if (!p.connected) {
-        const tag = document.createElement('span');
-        tag.className = 'off-tag';
-        tag.textContent = '掉线';
-        chip.appendChild(tag);
-      }
-      wrap.appendChild(chip);
-    });
-    const btn = $('btnStart');
-    if (App.online.host) {
-      btn.disabled = lobby.players.length < 2;
-      btn.textContent = '开始对局（' + lobby.players.length + '/5）';
-    } else {
-      btn.disabled = true;
-      btn.textContent = '等待房主开始…';
-    }
-  }
-
-  /** 开局面板：单机 / 联机视图切换（inLobby 时联机面板换成等待室） */
-  function applySetupMode(mode) {
+  function applySetupMode(mode, error) {
     App.mode = mode;
-    const seg = $('setupMode');
-    if (seg) {
-      seg.dataset.value = mode;
-      seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === mode));
-    }
-    const inLobby = !!(App.online && App.online.code);
-    const off = $('offlineFields');
-    const net = $('netPanel');
-    const lobby = $('lobbyPanel');
-    if (off) off.style.display = mode === 'local' ? '' : 'none';
-    if (net) net.style.display = (mode === 'online' && !inLobby) ? '' : 'none';
-    if (lobby) lobby.style.display = (mode === 'online' && inLobby) ? '' : 'none';
-    const btn = $('btnStart');
-    if (btn && mode === 'local') { btn.disabled = false; btn.textContent = '开始对局'; }
+    Setup.mode(mode === 'local', App.online, error);
   }
-
-
 
   /* ---------------- 启动 ---------------- */
 
@@ -2202,6 +2171,21 @@
    * 本地文件的预览器打开……），页面不会报错，只会静默变成一片裂图。
    * 这里主动探一张必用素材，失败就给出可执行的提示，而不是让玩家对着碎图标猜。
    */
+  let resultWarm = false;
+  function preloadResults() {
+    if (root.__ASSETS || resultWarm || root.navigator.connection?.saveData) return;
+    resultWarm = true;
+    const warm = () => {
+      for (const name of ['win', 'lose']) {
+        const image = new Image();
+        image.fetchPriority = 'low';
+        image.src = 'assets/art/' + name + '.webp';
+      }
+    };
+    if (root.requestIdleCallback) root.requestIdleCallback(warm, {timeout: 8000});
+    else setTimeout(warm, 1600);
+  }
+
   function checkAssets() {
     // 单文件版把素材内联成 data URI，不存在「找不到文件」的问题
     if (root.__ASSETS) { App.assetsOk = true; return; }
@@ -2230,15 +2214,15 @@
 
   function boot() {
     bindUI();
-    buildNameInputs(4);
+    applySetupMode('local');
     View.showModal('modalSetup');
     checkAssets();
     // 页面刷新后自动回到房间（对局中刷新 = 断线重连）。
-    // 凭据留在 sessionStorage 里，netOnOpen 发现没有排队动作且有 code 就自动发 rejoin。
+    if (!Setup.rooms) return;
     let saved = null;
     try { saved = JSON.parse(sessionStorage.getItem(NET_STORE_KEY) || 'null'); } catch (e) { saved = null; }
     if (saved && saved.code && saved.token && location.host) {
-      netEnsure(() => netSend({ t: 'rejoin', code: saved.code, seat: saved.seat, token: saved.token }));
+      netEnsure({ t: 'rejoin', code: saved.code, seat: saved.seat, token: saved.token });
     }
   }
 

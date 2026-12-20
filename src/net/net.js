@@ -33,27 +33,31 @@
     try {
       ws = new WebSocket(this.url);
     } catch (e) {
-      if (this.hooks.onDown) this.hooks.onDown('无法建立连接');
+      Promise.resolve().then(() => {
+        if (!self.closedByUser && self.hooks.onDown) self.hooks.onDown('无法建立连接');
+      });
       return;
     }
     this.ws = ws;
 
     ws.onopen = () => {
+      if (self.closedByUser || ws !== self.ws) return;
       self.retries = 0;
       if (self.hooks.onOpen) self.hooks.onOpen();
     };
     ws.onmessage = ev => {
+      if (self.closedByUser || ws !== self.ws) return;
       let msg = null;
       try { msg = JSON.parse(ev.data); } catch (e) { return; }
       if (msg && self.hooks.onMsg) self.hooks.onMsg(msg);
     };
     ws.onclose = () => {
-      if (self.closedByUser) return;
+      if (self.closedByUser || ws !== self.ws) return;
       if (self.retries < RECONNECT_MAX) {
         const delay = RECONNECT_BASE_MS * Math.pow(1.7, self.retries);
         self.retries++;
         if (self.hooks.onClose) self.hooks.onClose(true, self.retries);
-        self.timer = setTimeout(() => self._connect(), delay);
+        if (!self.closedByUser) self.timer = setTimeout(() => self._connect(), delay);
       } else {
         if (self.hooks.onDown) self.hooks.onDown('连接已断开（重试多次未成功）');
       }
@@ -63,8 +67,8 @@
 
   NetConnection.prototype.send = function (msg) {
     if (this.ws && this.ws.readyState === 1) {
-      this.ws.send(JSON.stringify(msg));
-      return true;
+      try { this.ws.send(JSON.stringify(msg)); return true; }
+      catch (e) { return false; }
     }
     return false;
   };
